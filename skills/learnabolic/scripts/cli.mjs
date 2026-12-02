@@ -3,7 +3,11 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { rng, normalize, winRate, thompson, sprt, sprtStep, chooseDirection, qUpdate, cusum, fitness, parseGoals } from './core.mjs';
+import {
+  rng, normalize, winRate, thompson, sprt, sprtStep, chooseDirection, qUpdate, cusum, fitness, parseGoals,
+  mean, parsePrediction, recordPredictionError, learningProgress, leastUnderstood,
+} from './core.mjs';
+import { LOW_ERROR, signed, isActive, newHypothesis, resolveHypothesis, lessonLine, recentLessons } from './trackHypothesesAndLessons.mjs';
 
 const CLI_PATH = fileURLToPath(import.meta.url);
 const CLI_REL = relative(process.cwd(), CLI_PATH); // short when installed inside the project
@@ -12,6 +16,11 @@ const RUN = `node ${/\s/.test(CLI_SHOWN) ? JSON.stringify(CLI_SHOWN) : CLI_SHOWN
 const TEMPLATE = join(dirname(CLI_PATH), '..', 'templates', 'goals.md');
 const BRAIN = /\n*```learnabolic\n([\s\S]*?)\n```\n*/;
 const MAX_CHALLENGERS = 3, WARMUP = 3, KEEP = 50, LEDGER_CAP = 500, TAU_BASE = 0.5, TAU_CAP = 4;
+// Curiosity loop. CURIOSITY is the default weight of learning progress in the Q-learning reward (goals.md: "curiosity: 0.5").
+// HYPOTHESIS_Q is the optimistic start of an agent-made direction: the reward of a clear promotion, so it is tried soon.
+const CURIOSITY = 0.5, HYPOTHESIS_Q = 1.5, MAX_HYPOTHESES = 5;
+const LESSONS_HEADER = '# Lessons about this user\n\n'
+  + 'One line per promoted edit whose effect was predicted. This file is yours: delete a line that no longer holds.\n\n';
 
 class Fail extends Error {}
 const fail = (problem, fix) => { throw new Fail(`${problem}. Fix: ${fix}`); };
@@ -19,7 +28,9 @@ const fail = (problem, fix) => { throw new Fail(`${problem}. Fix: ${fix}`); };
 // --- Files: everything is plain text or JSON, written atomically. ---
 const home = (skill) => join('.learnabolic', skill);
 const variantPath = (skill, id) => join(home(skill), 'variants', `${id}.md`);
+const lessonsPath = (skill) => join(home(skill), 'lessons.md');
 const read = (path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+const lessonsText = (skill) => (existsSync(lessonsPath(skill)) ? read(lessonsPath(skill)) : '');
 function writeAtomic(path, text) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
@@ -30,10 +41,20 @@ function writeAtomic(path, text) {
 function load(skill) {
   if (!existsSync(join(home(skill), 'state.json'))) fail(`"${skill}" is not tracked here`, `run: ${RUN} init ${skill} --from <path/to/SKILL.md>`);
   const state = JSON.parse(read(join(home(skill), 'state.json')));
+  // A state.json written before the curiosity loop has neither field: it loads with no predictions and no hypotheses.
+  state.curiosity ??= { directions: {}, krs: {} };
+  state.hypotheses ??= [];
   const goals = parseGoals(read(join(home(skill), 'goals.md')));
-  const directions = (goals.keys.directions ?? '').split(',').map((d) => d.trim()).filter(Boolean);
-  if (!directions.length) fail(`${home(skill)}/goals.md lists no directions`, 'add a line like "directions: tighten, add-example, prune"');
-  return { state, goals, directions };
+  const ownDirections = (goals.keys.directions ?? '').split(',').map((d) => d.trim()).filter(Boolean);
+  if (!ownDirections.length) fail(`${home(skill)}/goals.md lists no directions`, 'add a line like "directions: tighten, add-example, prune"');
+  const weight = goals.keys.curiosity, curiosity = weight === undefined ? CURIOSITY : weight === '' ? NaN : Number(weight);
+  if (!(curiosity >= 0)) {
+    const fix = 'use a number of 0 or more, e.g. "curiosity: 0.5"; 0 switches the curiosity loop off';
+    fail(`${home(skill)}/goals.md has the invalid line "curiosity: ${weight}"`, fix);
+  }
+  // goals.md lists the user's directions; the agent's own hypotheses add theirs while they are still being tested.
+  const directions = [...ownDirections, ...state.hypotheses.filter(isActive).map((h) => h.direction)];
+  return { skill, state, goals, directions, ownDirections, curiosity };
 }
 const save = (skill, state) => writeAtomic(join(home(skill), 'state.json'), `${JSON.stringify(state, null, 2)}\n`);
 
@@ -43,9 +64,10 @@ function log(state, event, fields) {
 }
 
 // --- Derived numbers ---
-const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const fmt = (x) => (Number.isFinite(x) ? x.toFixed(2) : '—');
-const newVariant = (status, parent, direction, qState) => ({ status, parent, direction, qState, a: 1, b: 1, llr: 0, n: 0, sSum: 0, raw: {} });
+const newVariant = (status, parent, direction, qState, predict = null, why = null) => (
+  { status, parent, direction, qState, predict, why, a: 1, b: 1, llr: 0, n: 0, sSum: 0, raw: {} }
+);
 const challengers = (state) => Object.entries(state.variants).filter(([, v]) => v.status === 'challenger');
 const sampleCount = (v) => Object.values(v.raw).reduce((n, xs) => n + xs.length, 0);
 const pushCapped = (obj, key, x) => { obj[key] = [...(obj[key] ?? []), x].slice(-KEEP); };
@@ -67,6 +89,37 @@ function qState(state, goals) {
   const [prev, last] = state.fitnessHistory.slice(-2);
   const trend = last === undefined ? 'flat' : last - prev > 0.01 ? 'up' : prev - last > 0.01 ? 'down' : 'flat';
   return `${means[0]?.[0] ?? goals.krs[0].id}|${trend}`;
+}
+
+// Per-direction prediction records for directed exploration. An open challenger counts as a trial, so one
+// least-understood direction does not fill every challenger slot at once.
+function trials(state) {
+  const records = { ...state.curiosity.directions };
+  for (const [, v] of challengers(state)) records[v.direction] = { errors: [], ...records[v.direction], n: (records[v.direction]?.n ?? 0) + 1 };
+  return records;
+}
+
+// The direction of the next edit. On a plateau the curiosity loop investigates the least understood direction instead
+// of randomising; otherwise, and always with "curiosity: 0", the Boltzmann policy over Q-values chooses.
+function nextDirection({ state, goals, directions, curiosity }, rand) {
+  const qs = qState(state, goals);
+  const target = curiosity > 0 && state.cusum.plateau ? leastUnderstood(trials(state), directions, rand) : null;
+  const direction = target?.direction ?? chooseDirection(state.q, qs, directions, state.tau, rand);
+  const question = state.hypotheses.find((h) => h.direction === direction)?.question;
+  const reasons = [
+    target && `least understood: ${target.error === null ? 'no measured error yet' : `error ${fmt(target.error)}`}, n=${target.n}`,
+    question && `hypothesis: ${question}`,
+  ].filter(Boolean);
+  return { direction, qState: qs, reason: reasons.join('; ') || null };
+}
+
+// Realised effect of a challenger on the KR it made a prediction about: its mean normalized score minus the champion's.
+// WARNING: this is measured on as few as 10 challenger scores, so an error below about 0.05 is noise, not understanding.
+function measureSurprise(state, goals, v, champion) {
+  const kr = v.predict?.kr, mine = krMeans(v, state, goals)[kr], theirs = krMeans(champion, state, goals)[kr];
+  if (mine === undefined || theirs === undefined) return { realised: null, error: null };
+  const round = (x) => Math.round(x * 1e4) / 1e4; // keeps state.json and the exported brain readable
+  return { realised: round(mine - theirs), error: round(Math.abs(v.predict.delta - (mine - theirs))) };
 }
 
 // --- Commands ---
@@ -93,9 +146,11 @@ function init(skill, { from, seed }) {
     generation: brain?.generation ?? 0, tau: TAU_BASE, cusum: {}, q: brain?.q ?? {},
     fitnessHistory: brain?.fitnessHistory ?? [], lineage: brain?.lineage ?? [{ id: 'v0', parent: null, direction: null, generation: 0 }],
     history: {}, variants: { [champion]: newVariant('champion', null, null, null) }, pending: null, lastPick: null, ledger: brain?.ledger ?? [],
+    curiosity: brain?.curiosity ?? { directions: {}, krs: {} }, hypotheses: brain?.hypotheses ?? [],
   };
   writeAtomic(join(home(skill), 'goals.md'), read(TEMPLATE));
   writeAtomic(variantPath(skill, champion), body);
+  if (brain?.lessons?.length) writeAtomic(lessonsPath(skill), `${LESSONS_HEADER}${brain.lessons.map((l) => `- ${l}\n`).join('')}`);
   log(state, 'init', { variant: champion });
   save(skill, state);
   return [
@@ -107,18 +162,20 @@ function init(skill, { from, seed }) {
 }
 
 function pick(skill) {
-  const { state, goals, directions } = load(skill);
+  const loaded = load(skill), { state, goals } = loaded;
   const rand = rng(state.seed), champ = state.variants[state.champion], open = challengers(state);
   const serveChampion = !open.length || sampleCount(champ) < WARMUP || rand() < 0.5;
   const id = serveChampion ? state.champion : thompson(open.map(([cid, v]) => ({ id: cid, a: v.a, b: v.b })), rand);
   const out = [`USE ${variantPath(skill, id)}`];
   if (open.length < MAX_CHALLENGERS) {
-    if (!state.pending) {
-      const qs = qState(state, goals);
-      state.pending = { id: `v${state.nextId++}`, parent: state.champion, direction: chooseDirection(state.q, qs, directions, state.tau, rand), qState: qs };
-    }
+    if (!state.pending) state.pending = { id: `v${state.nextId++}`, parent: state.champion, ...nextDirection(loaded, rand) };
     const p = state.pending;
-    out.push(`PROPOSE ${p.direction}: write ${variantPath(skill, p.id)} as a small edit of ${p.parent} (weakest KR: ${p.qState.split('|')[0]}), then run: ${RUN} propose ${skill} ${p.id} --direction ${p.direction}`);
+    out.push(...recentLessons(lessonsText(skill)).map((lesson) => `LESSON ${lesson}`));
+    out.push(
+      `PROPOSE ${p.direction}${p.reason ? ` (${p.reason})` : ''}: write ${variantPath(skill, p.id)} as a small edit of ${p.parent} `
+      + `(weakest KR: ${p.qState.split('|')[0]}), then run: ${RUN} propose ${skill} ${p.id} --direction ${p.direction} `
+      + '--predict <kr>:<delta> --why "<one-line hypothesis>"',
+    );
   }
   out.push(`AFTER USE: ${RUN} score ${skill} <value> [--kr ${goals.krs.map((kr) => kr.id).join('|')}]`);
   state.seed = Math.floor(rand() * 2 ** 32);
@@ -128,24 +185,60 @@ function pick(skill) {
   return out;
 }
 
-function propose(skill, id, { direction }) {
+function propose(skill, id, { direction, predict, why }) {
   const { state, goals, directions } = load(skill);
   if (!/^v\d+$/.test(id ?? '')) fail(`variant id must look like v7, got "${id}"`, `use the id printed by: ${RUN} pick ${skill}`);
   if (state.variants[id]) fail(`${id} is already registered`, `run: ${RUN} pick ${skill} to get a fresh id`);
   if (!directions.includes(direction)) fail(`unknown direction "${direction}"`, `pass --direction with one of: ${directions.join(', ')}`);
+  const prediction = parsePrediction(predict), krIds = goals.krs.map((kr) => kr.id);
+  if (!prediction) {
+    fail(
+      predict === undefined ? 'every edit needs a prediction' : `invalid prediction "${predict}"`,
+      `add --predict <kr>:<delta>, the change you expect in that KR's mean score on the 0 to 1 scale, e.g. --predict ${krIds[0]}:+0.1`,
+    );
+  }
+  if (!krIds.includes(prediction.kr)) fail(`unknown KR "${prediction.kr}" in --predict`, `use one of: ${krIds.join(', ')} (from goals.md)`);
+  const hypothesis = (why ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) || null;
   const p = state.pending?.id === id ? state.pending : { parent: state.champion, qState: qState(state, goals) };
   if (!existsSync(variantPath(skill, id))) fail(`${variantPath(skill, id)} does not exist`, `write it as a small edit of ${p.parent}, then rerun this command`);
   if (read(variantPath(skill, id)).trim() === read(variantPath(skill, p.parent)).trim()) fail(`${id} is identical to ${p.parent}`, 'make a small but real edit, then rerun this command');
-  state.variants[id] = newVariant('challenger', p.parent, direction, p.qState);
+  state.variants[id] = newVariant('challenger', p.parent, direction, p.qState, prediction, hypothesis);
   if (state.pending?.id === id) state.pending = null;
   state.nextId = Math.max(state.nextId, Number(id.slice(1)) + 1);
   log(state, 'propose', { variant: id, direction });
   save(skill, state);
-  return [`OK ${id} (${direction}) is now challenging ${state.champion}`, `NEXT: before the next use run: ${RUN} pick ${skill}`];
+  return [
+    `OK ${id} (${direction}, predicts ${prediction.kr} ${signed(prediction.delta)}) is now challenging ${state.champion}`,
+    `NEXT: before the next use run: ${RUN} pick ${skill}`,
+  ];
+}
+
+// Records an open question about the user as a new edit direction. It is tested like any other direction: propose,
+// Thompson sampling, SPRT. It never touches goals.md.
+function hypothesize(skill, question, { 'direction-name': name }) {
+  const { state, goals, ownDirections } = load(skill);
+  const text = (question ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const example = `${RUN} hypothesize ${skill} "Does this user prefer examples over rules?" --direction-name prefer-examples`;
+  if (!text) fail('hypothesize needs a question about the user', `e.g. ${example}`);
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name ?? '')) {
+    fail(`invalid direction name "${name ?? ''}"`, `pass --direction-name in lowercase with single hyphens, e.g. ${example}`);
+  }
+  if (ownDirections.includes(name) || state.hypotheses.some((h) => h.direction === name)) {
+    fail(`the direction "${name}" already exists`, 'choose a new --direction-name');
+  }
+  if (state.hypotheses.filter(isActive).length >= MAX_HYPOTHESES) {
+    fail(`${MAX_HYPOTHESES} hypotheses are already being tested`, `wait until one is resolved; see: ${RUN} status ${skill}`);
+  }
+  const hypothesis = newHypothesis(`h${state.hypotheses.length + 1}`, text, name);
+  state.hypotheses.push(hypothesis);
+  for (const qs of new Set([...Object.keys(state.q), qState(state, goals)])) state.q = { ...state.q, [qs]: { ...state.q[qs], [name]: HYPOTHESIS_Q } };
+  log(state, 'hypothesize', { direction: name });
+  save(skill, state);
+  return [`OK ${hypothesis.id} open: "${text}" is now the direction ${name}`, `NEXT: before the next use run: ${RUN} pick ${skill}`];
 }
 
 function score(skill, value, { kr, variant }) {
-  const { state, goals } = load(skill);
+  const loaded = load(skill), { state, goals } = loaded;
   const raw = Number(value);
   if (value === undefined || value === '' || !Number.isFinite(raw)) fail(`score must be a number, got "${value}"`, `e.g. ${RUN} score ${skill} 8`);
   const id = variant ?? state.lastPick, v = state.variants[id];
@@ -164,16 +257,44 @@ function score(skill, value, { kr, variant }) {
     Object.assign(v, { a: v.a + s, b: v.b + 1 - s, llr: sprtStep(v.llr, s), n: v.n + 1, sSum: v.sSum + s });
     const decision = sprt(v.llr, v.n);
     if (decision === 'continue') out.push(`OK ${id} s=${fmt(s)} (LLR ${fmt(v.llr)}, n ${v.n})`);
-    else out.push(...decide(state, goals, id, decision === 'promote'));
+    else out.push(...decide(loaded, id, decision === 'promote'));
   }
   log(state, 'score', { variant: id, direction: v.direction, s });
   save(skill, state);
   return [...out, `NEXT: before the next use run: ${RUN} pick ${skill}`];
 }
 
+// The curiosity loop's bookkeeping for one resolved challenger: record the prediction error, advance the hypothesis it
+// tested and write a lesson when a promoted edit worked for the reason the agent gave. Returns the learning progress of
+// the challenger's direction and the lines to print. IMPORTANT: none of this decides promotion; the SPRT already has.
+function learnFromSurprise({ skill, state }, id, v, promoted, surprise) {
+  const records = state.curiosity, lines = [];
+  records.directions[v.direction] = recordPredictionError(records.directions[v.direction], surprise.error);
+  if (v.predict) records.krs[v.predict.kr] = recordPredictionError(records.krs[v.predict.kr], surprise.error);
+  const progress = learningProgress(records.directions[v.direction].errors);
+  if (surprise.error !== null) {
+    lines.push(`SURPRISE ${id}: predicted ${v.predict.kr} ${signed(v.predict.delta)}, measured ${signed(surprise.realised)} (error ${fmt(surprise.error)})`);
+  }
+  const index = state.hypotheses.findIndex((h) => h.direction === v.direction);
+  if (index >= 0) {
+    const was = state.hypotheses[index], now = resolveHypothesis(was, { variant: id, promoted, error: surprise.error, progress });
+    state.hypotheses[index] = now;
+    if (now.status !== was.status) lines.push(`HYPOTHESIS ${now.id} ${now.status}: ${now.question}`);
+    if (!isActive(now) && state.pending?.direction === now.direction) state.pending = null; // its direction is no longer proposed
+  }
+  if (promoted && v.why && surprise.error !== null && surprise.error <= LOW_ERROR && surprise.realised > 0) {
+    const line = lessonLine({ why: v.why, variant: id, direction: v.direction, kr: v.predict.kr, predicted: v.predict.delta, realised: surprise.realised });
+    writeAtomic(lessonsPath(skill), `${lessonsText(skill) || LESSONS_HEADER}${line}\n`);
+    lines.push(`LESSON ${line.slice(2)}`);
+  }
+  return { progress, lines };
+}
+
 // The ratchet: promote or reject a challenger, then teach the Q-table and the plateau detector.
-function decide(state, goals, id, promoted) {
+function decide(loaded, id, promoted) {
+  const { state, goals, directions, curiosity } = loaded;
   const v = state.variants[id], before = fitnessOf(state.variants[state.champion], state, goals);
+  const surprise = measureSurprise(state, goals, v, state.variants[state.champion]); // before the champion changes
   if (promoted) {
     state.variants[state.champion].status = 'retired';
     for (const [, c] of challengers(state)) if (c !== v) c.status = 'superseded'; // they were edits of the old champion
@@ -183,14 +304,23 @@ function decide(state, goals, id, promoted) {
   } else v.status = 'rejected';
   const after = fitnessOf(state.variants[state.champion], state, goals);
   if (!state.fitnessHistory.length && Number.isFinite(before)) state.fitnessHistory.push(before); // the starting point
-  state.q = qUpdate(state.q, v.qState, v.direction, v.sSum / v.n - 0.5 + (promoted ? 1 : -1), qState(state, goals));
+  const { progress, lines } = learnFromSurprise(loaded, id, v, promoted, surprise);
+  // Reward a direction for wins and for teaching the agent something: the last term is 0 with "curiosity: 0".
+  const reward = v.sSum / v.n - 0.5 + (promoted ? 1 : -1) + curiosity * progress;
+  state.q = qUpdate(state.q, v.qState, v.direction, reward, qState(state, goals));
   state.cusum = cusum(state.cusum, state.fitnessHistory.length ? after - state.fitnessHistory.at(-1) : 0);
   state.fitnessHistory = [...state.fitnessHistory, after].slice(-100);
-  log(state, promoted ? 'promote' : 'reject', { variant: id, direction: v.direction, decision: promoted ? 'promote' : 'reject', fitness: after });
-  const out = [promoted ? `PROMOTED ${id} (fitness ${fmt(before)} → ${fmt(after)})` : `REJECTED ${id}`];
+  const decision = promoted ? 'promote' : 'reject';
+  log(state, decision, { variant: id, direction: v.direction, decision, fitness: after, error: surprise.error });
+  const out = [promoted ? `PROMOTED ${id} (fitness ${fmt(before)} → ${fmt(after)})` : `REJECTED ${id}`, ...lines];
   if (state.cusum.plateau) {
-    state.tau = Math.min(state.tau * 1.5, TAU_CAP);
-    out.push('PLATEAU: exploring more');
+    // Stuck: investigate what is least understood. Only when every direction is understood (or curiosity is off) randomise more.
+    const active = directions.filter((d) => state.hypotheses.every((h) => h.direction !== d || isActive(h)));
+    if (curiosity > 0 && leastUnderstood(trials(state), active, () => 0)) out.push('PLATEAU: investigating the least understood direction');
+    else {
+      state.tau = Math.min(state.tau * 1.5, TAU_CAP);
+      out.push('PLATEAU: exploring more');
+    }
   }
   return out;
 }
@@ -202,12 +332,23 @@ function status(skill) {
   const top = Object.entries(state.q[qs] ?? {}).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([d, q]) => `${d} ${fmt(q)}`);
   const badge = (t) => encodeURIComponent(t.replace(/-/g, '--').replace(/_/g, '__'));
   const url = `https://img.shields.io/badge/learnabolic-${badge(`gen ${state.generation} · ${fmt(f)}${arrow}`)}-8a2be2`;
+  // Mean prediction error per direction or KR, with the learning progress the Q-learning reward uses.
+  const understanding = (records) => Object.entries(records).filter(([, r]) => r.errors.length)
+    .map(([key, r]) => `${key} ${fmt(mean(r.errors))} (n ${r.errors.length}, progress ${signed(learningProgress(r.errors))})`).join(' · ');
+  const settled = state.hypotheses.filter((h) => !isActive(h));
   return [
     `learnabolic · ${skill} · gen ${state.generation} · champion ${state.champion} (${sampleCount(champ)} samples) · fitness ${fmt(f)} ${arrow} · tau ${fmt(state.tau)}`,
     'challengers:',
-    ...challengers(state).map(([id, v]) => `  ${id.padEnd(5)} ${v.direction.padEnd(22)} mean ${fmt(v.a / (v.a + v.b))}  LLR ${fmt(v.llr)}  n ${v.n}/200`),
+    ...challengers(state).map(([id, v]) => (
+      `  ${id.padEnd(5)} ${v.direction.padEnd(22)} mean ${fmt(v.a / (v.a + v.b))}  LLR ${fmt(v.llr)}  n ${v.n}/200`
+      + (v.predict ? `  predicts ${v.predict.kr} ${signed(v.predict.delta)}` : '')
+    )),
     ...(challengers(state).length ? [] : ['  (none yet)']),
     `top directions in ${qs}: ${top.join(' · ') || '(none learned yet)'}`,
+    `prediction error by direction: ${understanding(state.curiosity.directions) || '(no resolved predictions yet)'}`,
+    `prediction error by KR: ${understanding(state.curiosity.krs) || '(no resolved predictions yet)'}`,
+    ...state.hypotheses.filter(isActive).map((h) => `hypothesis ${h.id} ${h.status} (${h.direction}, ${h.evidence.length} tested): ${h.question}`),
+    ...(settled.length ? [`settled hypotheses: ${settled.map((h) => `${h.id} ${h.status}`).join(' · ')}`] : []),
     `fitness trend: ${state.fitnessHistory.slice(-6).map(fmt).join(' → ') || '(no decisions yet)'}`,
     `badge: ![learnabolic](${url})`,
     `NEXT: before the next use run: ${RUN} pick ${skill}`,
@@ -217,7 +358,10 @@ function status(skill) {
 function exportSkill(skill) {
   const { state } = load(skill);
   const fm = /^name:.*$/m.test(state.frontmatter) ? state.frontmatter.replace(/^name:.*$/m, `name: ${skill}`) : `name: ${skill}\n${state.frontmatter}`;
-  const brain = { version: 1, generation: state.generation, q: state.q, fitnessHistory: state.fitnessHistory, lineage: state.lineage, ledger: '@ledger' };
+  const brain = {
+    version: 1, generation: state.generation, q: state.q, fitnessHistory: state.fitnessHistory, lineage: state.lineage,
+    curiosity: state.curiosity, hypotheses: state.hypotheses, lessons: recentLessons(lessonsText(skill), Infinity).reverse(), ledger: '@ledger',
+  };
   const rows = state.ledger.slice(-50).map((row) => `    ${JSON.stringify(row)}`).join(',\n'); // one row per line keeps the file short
   const json = JSON.stringify(brain, null, 2).replace('"@ledger"', `[\n${rows}\n  ]`);
   const out = join('learned', skill, 'SKILL.md');
@@ -230,7 +374,8 @@ const COMMANDS = {
   init: { flags: ['from', 'seed'], run: (p, f) => init(p[0], f) },
   pick: { flags: [], run: (p) => pick(p[0]) },
   score: { flags: ['kr', 'variant'], run: (p, f) => score(p[0], p[1], f) },
-  propose: { flags: ['direction'], run: (p, f) => propose(p[0], p[1], f) },
+  propose: { flags: ['direction', 'predict', 'why'], run: (p, f) => propose(p[0], p[1], f) },
+  hypothesize: { flags: ['direction-name'], run: (p, f) => hypothesize(p[0], p[1], f) },
   status: { flags: [], run: (p) => status(p[0]) },
   export: { flags: [], run: (p) => exportSkill(p[0]) },
 };
@@ -240,7 +385,7 @@ function main([name, ...args]) {
   if (!cmd) fail(name ? `unknown command "${name}"` : 'no command given', `use one of: ${Object.keys(COMMANDS).join(', ')}, e.g. ${RUN} pick <skill>`);
   const positionals = [], flags = {};
   for (let i = 0; i < args.length; i++) {
-    const flag = /^--([a-z]+)$/.exec(args[i])?.[1];
+    const flag = /^--([a-z]+(?:-[a-z]+)*)$/.exec(args[i])?.[1];
     if (!flag) positionals.push(args[i]);
     else if (!cmd.flags.includes(flag)) fail(`${name} does not take --${flag}`, `allowed: ${cmd.flags.map((x) => `--${x}`).join(' ') || 'none'}`);
     else if (args[i + 1] === undefined) fail(`--${flag} needs a value`, `e.g. --${flag} <value>`);

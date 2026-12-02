@@ -5,12 +5,12 @@ license: MIT
 compatibility: Requires Node.js >= 20 and an agent that can run shell commands. No API key, no network.
 metadata:
   author: Age van der Mei
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Learnabolic
 
-You propose small edits to a skill; statistics decide which ones survive. `CLI` below means
+You propose small edits to a skill and predict what each will do; statistics decide which ones survive. `CLI` below means
 `node <this skill's folder>/scripts/cli.mjs`. Run it from the project root. Every output line ends
 with the exact next command, so follow the output.
 
@@ -22,11 +22,23 @@ with the exact next command, so follow the output.
    - implicit: output accepted unchanged = the top of the scale, heavily edited = the bottom;
    - any number you measure yourself (milliseconds, tests passed) with `--kr <id>`.
 4. **When the output says `PROPOSE <direction>`:** copy the parent variant to the exact path it prints
-   and make one **small delta edit** in that direction, aimed at the `north-star` in `goals.md`. Then
-   run the exact command it prints. Never rewrite the whole thing, and never edit `goals.md`.
+   and make one **small delta edit** in that direction, aimed at the `north-star` in `goals.md` and
+   informed by any `LESSON` lines printed above it. Never rewrite the whole thing, and never edit `goals.md`.
    Directions: `tighten` (clearer, fewer words), `add-example`, `prune` (drop a rule that doesn't
    help), `reorder` (most important first), `explore` (try one new idea), `emphasize-weakest-kr`.
-5. **Relay** any `PROMOTED`, `REJECTED` or `PLATEAU` line to the user in one sentence.
+   A reason in brackets, such as `(least understood: error 0.21, n=2)`, says why this direction was chosen.
+5. **Predict before you register the edit.** Run the command it prints with two additions:
+   - `--predict <kr>:<delta>`: the change you expect in that KR's mean score on the 0 to 1 scale, e.g.
+     `--predict quality:+0.1`, or `quality:0` if you expect no difference.
+   - `--why "<one line>"`: your hypothesis about this user, e.g. `--why "This user skims, so shorter is better"`.
 
-`CLI status <skill>` shows progress; `CLI export <skill>` writes the best version to
+   Predict honestly. The prediction never affects promotion; it measures how well you understand this user,
+   and a `SURPRISE` line later tells you how far off you were.
+6. **Ask your own questions.** When you notice something about this user that no direction covers, run
+   `CLI hypothesize <skill> "<question>" --direction-name <new-name>`, e.g.
+   `CLI hypothesize commit-message "Does this user want the ticket number in the subject?" --direction-name ticket-in-subject`.
+   It becomes a direction that later `PROPOSE` lines can ask for, tested like any other.
+7. **Relay** any `PROMOTED`, `REJECTED`, `PLATEAU`, `HYPOTHESIS` or `LESSON` line to the user in one sentence.
+
+`CLI status <skill>` shows progress, prediction errors and open hypotheses; `CLI export <skill>` writes the best version to
 `learned/<skill>/SKILL.md`. On an `ERROR:` line, apply the fix it names.

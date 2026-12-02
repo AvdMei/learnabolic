@@ -70,6 +70,8 @@ export function createLoop<P>(env: Env<P>, { seed, weights: w }: { seed: number;
     }
     const after = champFitness();
     if (!fitnessHistory.length && Number.isFinite(before)) fitnessHistory.push(before);
+    // TODO: the website Lab still runs the pre-curiosity loop. cli.mjs now adds curiosity · learningProgress to this reward
+    // and, on a plateau, investigates the least understood direction before raising tau. Port both here.
     q = qUpdate(q, v.qState, v.direction, (v.n ? v.sSum / v.n : 0.5) - 0.5 + (promoted ? 1 : -1), qState());
     if (Number.isFinite(after)) {
       cus = cusum(cus, fitnessHistory.length ? after - fitnessHistory[fitnessHistory.length - 1] : 0);

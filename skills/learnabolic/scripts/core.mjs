@@ -172,7 +172,7 @@ export function chooseDirection(q, state, directions, tau, rand) {
 
 /**
  * Temporal-difference update: Q(s,a) += alpha · (r + gamma · max Q(s2,·) − Q(s,a)).
- * Reward is (challenger's mean s − 0.5) + (promoted ? 1 : −1). Unseen values start at 0.5.
+ * Reward is (challenger's mean s − 0.5) + (promoted ? 1 : −1) + curiosity · learningProgress. Unseen values start at 0.5.
  * @param {Record<string, Record<string, number>>} q
  * @param {string} s State when the edit was proposed.
  * @param {string} a The direction taken.
@@ -206,6 +206,72 @@ export function cusum({ pos = 0, neg = 0, sinceAlarm = 0 } = {}, dFitness, { k =
   else sinceAlarm += 1;
   if (neg > h) [neg, drift] = [0, 'down'];
   return { pos, neg, sinceAlarm, plateau: sinceAlarm >= 5, drift };
+}
+
+// --- Curiosity: predict each edit's effect, measure the surprise, steer toward what is least understood. ---
+
+/** Arithmetic mean of a non-empty list. */
+export const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+/**
+ * Parses a prediction such as `quality:+0.1`: the change the agent expects in that KR's mean score, on the 0..1 scale.
+ * @param {string} [text] `<kr>:<delta>` with delta in [-1, 1].
+ * @returns {{kr: string, delta: number} | null} Null when the text is missing or not a valid prediction.
+ */
+export function parsePrediction(text) {
+  const m = /^([\w-]+):([+-]?\d*\.?\d+)$/.exec(String(text ?? '').trim());
+  return m && Math.abs(Number(m[2])) <= 1 ? { kr: m[1], delta: Number(m[2]) } : null;
+}
+
+/**
+ * Adds one resolved challenger to a running record of prediction errors (one record per direction and per KR).
+ * @param {{errors?: number[], n?: number}} [record] The previous record.
+ * @param {number | null} error |predicted − realised| on the 0..1 scale, or null when the edit carried no usable prediction.
+ * @param {number} [keep] How many recent errors to remember.
+ * @returns {{errors: number[], n: number}} A new record. `n` counts every resolved challenger, with or without an error.
+ */
+export function recordPredictionError({ errors = [], n = 0 } = {}, error, keep = 10) {
+  return { errors: error === null ? errors : [...errors, error].slice(-keep), n: n + 1 };
+}
+
+/**
+ * Learning progress: how far the mean prediction error fell from the previous window to the recent one, relative to
+ * the previous error and clipped to [-1, 1]. Positive means the agent's predictions about this user are improving.
+ * IMPORTANT: this is a relative drop, not an absolute one. Errors live on the 0..1 scale, so an absolute drop (rarely
+ * above 0.1) would vanish next to the ±1 promote/reject term of the Q-learning reward and steer nothing.
+ * @param {number[]} errors Absolute prediction errors, oldest first.
+ * @param {{window?: number, floor?: number}} [opts] Window size, and the error below which a difference is noise.
+ * @returns {number} 0 until there are at least two errors.
+ */
+export function learningProgress(errors, { window = 5, floor = 0.05 } = {}) {
+  if (errors.length < 2) return 0;
+  const size = Math.min(window, Math.ceil(errors.length / 2));
+  const recent = mean(errors.slice(-size)), previous = mean(errors.slice(-(size + window), -size));
+  return Math.max(-1, Math.min(1, (previous - recent) / Math.max(previous, floor)));
+}
+
+/**
+ * Directed exploration: the direction whose effect on the user is least understood, scored as its mean prediction
+ * error plus c / √n, where n counts its trials. Untried directions come first. A direction with trials but no
+ * measured error yet is assumed to be as hard to predict as the average direction.
+ * @param {Record<string, {errors?: number[], n?: number}>} records Per-direction records (see recordPredictionError).
+ * @param {string[]} directions The allowed directions.
+ * @param {() => number} rand Breaks ties.
+ * @param {{c?: number, understood?: number}} [opts] Exploration bonus, and the score below which a direction counts as understood.
+ * @returns {{direction: string, error: number | null, n: number} | null} Null when every direction is well understood.
+ */
+export function leastUnderstood(records, directions, rand, { c = 0.2, understood = 0.25 } = {}) {
+  const measured = directions.flatMap((d) => records[d]?.errors ?? []);
+  const typical = measured.length ? mean(measured) : 0;
+  let top = [], topScore = -Infinity;
+  for (const direction of directions) {
+    const { errors = [], n = 0 } = records[direction] ?? {};
+    const error = errors.length ? mean(errors) : null;
+    const score = n ? (error ?? typical) + c / Math.sqrt(n) : Infinity;
+    if (score > topScore) [top, topScore] = [[], score];
+    if (score === topScore) top.push({ direction, error, n });
+  }
+  return topScore < understood ? null : top[Math.floor(rand() * top.length)];
 }
 
 /**
