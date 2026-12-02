@@ -145,6 +145,7 @@ def run_on_mains_power(source: str, seed: int, work_dir: Path, log_path: Path, s
     # the whole file gives it any script, so the seed handling, the subprocess call and the log parsing are not duplicated.
     whole_file_edit = {"find": STARTING_SCRIPT, "replace": source}
     edit_ids = [] if source == STARTING_SCRIPT else ["wholeFile"]
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     while True:
         wait_for_mains_power()
         wall_start, awake_start = time.time(), time.monotonic()
