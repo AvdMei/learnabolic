@@ -1,0 +1,16 @@
+{
+  "note": "Shared input for simulateLearnabolicGate.mjs and simulateSkillOptGate.py. All scores are in units of sigma, the standard deviation of one session's score. Each proposed edit shifts the skill's true mean score by a delta drawn from the scenario's mixture; deltas add up along accepted edits. WARNING: the mixtures are assumptions, not measurements. Replace them once the pilot has measured real edit effects.",
+  "repeats": 2000,
+  "budgetsInSessions": [10, 30, 60, 120, 240, 480],
+  "scenarios": {
+    "null": [{ "share": 1.0, "delta": 0.0 }],
+    "mixed": [{ "share": 0.6, "delta": 0.0 }, { "share": 0.15, "delta": 0.5 }, { "share": 0.1, "delta": 1.0 }, { "share": 0.15, "delta": -0.5 }],
+    "strong": [{ "share": 0.5, "delta": 0.0 }, { "share": 0.5, "delta": 1.0 }],
+    "mostlyHarmful": [{ "share": 0.5, "delta": 0.0 }, { "share": 0.1, "delta": 0.5 }, { "share": 0.4, "delta": -0.5 }]
+  },
+  "skillOpt": {
+    "configs": [{ "trainBatch": 2, "selection": 2 }, { "trainBatch": 4, "selection": 4 }],
+    "seedShares": [0.0, 0.5],
+    "softMapRange": 40.0
+  }
+}
