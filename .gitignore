@@ -8,3 +8,5 @@ skills-lock.json
 next-env.d.ts
 *.tsbuildinfo
 third_party/
+exp/logs/
+__pycache__/
