@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createLoop, type View } from './loop.ts';
+import { createLoop, type Curiosity, type View } from './loop.ts';
 import { decodeBrain, encodeBrain, toSkillMd } from './share.ts';
 import { sim } from '../envs/sim/index.ts';
 
@@ -57,4 +57,24 @@ test('a share link round-trips, and the SKILL.md download bootstraps the CLI', a
   assert.match(execFileSync(process.execPath, [CLI, 'init', 'sim', '--from', 'dl/SKILL.md'], { cwd, encoding: 'utf8' }), /bootstrapped from brain/);
   const state = JSON.parse(readFileSync(join(cwd, '.learnabolic', 'sim', 'state.json'), 'utf8'));
   assert.deepEqual([state.generation, state.champion, state.q], [brain.generation, brain.lineage.at(-1)!.id, brain.q]);
+});
+
+test('curiosity is off unless asked for; with a predictor it records prediction errors per direction', async () => {
+  const drive = async (curiosity?: Curiosity<number[]>) => {
+    const loop = createLoop(sim, { seed: 7, curiosity });
+    let v!: View<number[]>;
+    loop.subscribe((x) => (v = x));
+    for (let i = 0; i < 100; i++) await loop.step(4);
+    return v;
+  };
+  const learned: number[] = [];
+  const predictor = {
+    predict: ({ weakestKr }: { weakestKr: string }) => ({ kr: weakestKr, delta: 0.1 }),
+    learn: (_direction: string, _prediction: unknown, realised: number) => void learned.push(realised),
+  };
+  const off = await drive(), on = await drive({ weight: 0.5, predictor });
+  assert.deepEqual(off.predictionErrors, {});
+  const records = Object.values(on.predictionErrors), errors = records.flatMap((r) => r.errors);
+  assert.ok(errors.length > 0 && errors.every((e) => e >= 0 && e <= 1.1), JSON.stringify(on.predictionErrors));
+  assert.ok(learned.length >= errors.length && records.every((r) => r.n >= r.errors.length));
 });

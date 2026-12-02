@@ -192,20 +192,20 @@ export function qUpdate(q, s, a, r, s2, { alpha = 0.2, gamma = 0.6 } = {}) {
 
 /**
  * Cumulative-sum change detector over per-decision fitness deltas. A positive alarm means
- * fitness drifted up; no positive alarm for 5 decisions is a plateau (callers then raise tau).
+ * fitness drifted up; no positive alarm for `patience` decisions is a plateau (callers then raise tau).
  * @param {{pos?: number, neg?: number, sinceAlarm?: number}} state Previous detector state.
  * @param {number} dFitness Fitness change since the previous decision (0 on a rejection).
- * @param {{k?: number, h?: number}} [opts] Slack per step and alarm threshold.
+ * @param {{k?: number, h?: number, patience?: number}} [opts] Slack per step, alarm threshold, decisions without an alarm that make a plateau.
  * @returns {{pos: number, neg: number, sinceAlarm: number, plateau: boolean, drift: 'up' | 'down' | null}}
  */
-export function cusum({ pos = 0, neg = 0, sinceAlarm = 0 } = {}, dFitness, { k = 0.01, h = 0.05 } = {}) {
+export function cusum({ pos = 0, neg = 0, sinceAlarm = 0 } = {}, dFitness, { k = 0.01, h = 0.05, patience = 5 } = {}) {
   pos = Math.max(0, pos + dFitness - k);
   neg = Math.max(0, neg - dFitness - k);
   let drift = null;
   if (pos > h) [pos, sinceAlarm, drift] = [0, 0, 'up'];
   else sinceAlarm += 1;
   if (neg > h) [neg, drift] = [0, 'down'];
-  return { pos, neg, sinceAlarm, plateau: sinceAlarm >= 5, drift };
+  return { pos, neg, sinceAlarm, plateau: sinceAlarm >= patience, drift };
 }
 
 // --- Curiosity: predict each edit's effect, measure the surprise, steer toward what is least understood. ---
