@@ -97,6 +97,11 @@ guess more wildly, and a promoted edit that worked for the reason the agent gave
 question such as "Does this user prefer examples over rules?" into a new direction that is tested like any
 other. None of this decides promotion. The SPRT still does that alone.
 
+> **Experimental.** The curiosity loop has not yet been shown to help with a real agent. In a simulation without
+> a language model, its bonus and its directed exploration gave no gain, and they made results worse when the
+> predictions never improved ([notes/curiositySimulation.md](notes/curiositySimulation.md)). Hypotheses and lessons
+> are untested. To run without it, set `curiosity: 0` in `goals.md`.
+
 ## Any score
 
 Each key result (KR) in `goals.md` says what the numbers mean. Score with `score <skill> <value> [--kr id]`.
@@ -138,8 +143,9 @@ Each key result (KR) in `goals.md` says what the numbers mean. Score with `score
   without learning progress, and *retired* when that happens after it was supported. Refuted and retired
   directions are no longer proposed.
 - **Honest limits:** all curiosity signals update once per resolved edit, which takes roughly 30 to 200 uses, so
-  they act slowly. Predictions are the agent's own; a sloppy predictor only makes its direction choice noisier,
-  it cannot promote anything.
+  they act slowly. Predictions are the agent's own and cannot promote anything. But a predictor that never
+  improves can waste uses: on a plateau the loop keeps returning to the direction it predicts worst, and in the
+  simulation that was the most harmful one.
 - **Why no LLM judge?** A model grading its own edits rewards what sounds good to a model. Your scores
   measure what is good for you, and the statistics make sure one lucky score never counts as progress.
 
