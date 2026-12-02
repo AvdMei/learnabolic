@@ -120,6 +120,12 @@ Each key result (KR) in `goals.md` says what the numbers mean. Score with `score
 - **Score adapter:** a raw value becomes s ∈ [0, 1] by its range (saturating at `target`) or, with `auto`, by
   percentile rank among the last 50 scores. Challengers are scored by **win rate** against the champion's
   last 20 scores (ties count ½), so any scale works.
+- **Paired comparison (`compare: paired`), experimental:** the challenger and the champion do the same task and
+  the challenger scores 1 for a win, 0 for a loss, ½ for a tie. Differences between tasks cancel out, so the
+  same SPRT decides in far fewer uses. Evidence so far is one replay on a solver's settings
+  ([exp/README.md](exp/README.md)): unpaired, the champion reached 612 to 616 instructions per puzzle after 3,200
+  evaluations; paired, it reached the best possible 547 within 1,600, with at most 3.5% false keeps. That world is
+  small and its scores are deterministic, so pairing was perfect there. It has not been tried with human ratings.
 - **Thompson sampling:** each challenger has a Beta(a, b) posterior (`a += s`, `b += 1 − s`); the one with the
   highest random draw gets the next use, so promising edits get tested more.
 - **Q-learning on directions:** the state is *weakest KR × fitness trend*; a Boltzmann policy picks the edit
@@ -170,6 +176,10 @@ curiosity: 0.5
   The agent's own `hypothesize` directions are kept in `state.json`, never here.
 - `curiosity`: how much a direction is rewarded for making the agent's predictions about you better. `0`
   restores the loop without curiosity; a file without this line uses 0.5.
+- `compare`: add `compare: paired` when the same task can be done twice (tests, benchmarks, a side-by-side
+  rating). `pick` then hands out a challenger together with the champion for the same task, and
+  `score <value> --paired <champion's value>` counts one direct win, loss or tie. A file without this line
+  compares unpaired, as before.
 - KR lines: `- <id> (w=<weight>): <min>..<max> higher|lower [target <t>]` or `- <id> (w=<weight>): auto higher|lower`.
   Fitness is the weighted mean of the KRs. The first KR is the default for `score`.
 
@@ -181,7 +191,7 @@ curiosity: 0.5
 |---|---|
 | `init <skill> [--from SKILL.md]` | `CLI init commit-message --from .claude/skills/commit-message/SKILL.md` |
 | `pick <skill>` | `CLI pick commit-message` → `USE …/v3.md` (+ up to 3 `LESSON` lines and `PROPOSE …` when there's room for a challenger) |
-| `score <skill> <value> [--kr id] [--variant vN]` | `CLI score commit-message 8` → `OK`, `PROMOTED`, `REJECTED`, `SURPRISE`, `HYPOTHESIS`, `LESSON` or `PLATEAU` |
+| `score <skill> <value> [--kr id] [--variant vN] [--paired championValue]` | `CLI score commit-message 8` → `OK`, `PROMOTED`, `REJECTED`, `SURPRISE`, `HYPOTHESIS`, `LESSON` or `PLATEAU` |
 | `propose <skill> vN --direction d --predict kr:delta [--why "…"]` | `CLI propose commit-message v7 --direction prune --predict quality:+0.1 --why "The emoji rule is ignored anyway"` |
 | `hypothesize <skill> "<question>" --direction-name <name>` | `CLI hypothesize commit-message "Does this user want the ticket number in the subject?" --direction-name ticket-in-subject` |
 | `status <skill>` | `CLI status commit-message` → champion, challengers, top directions, prediction errors, hypotheses, fitness trend, badge |
