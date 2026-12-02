@@ -7,3 +7,4 @@ skills-lock.json
 .vercel
 next-env.d.ts
 *.tsbuildinfo
+third_party/
