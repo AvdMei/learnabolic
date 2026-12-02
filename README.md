@@ -122,8 +122,8 @@ Each key result (KR) in `goals.md` says what the numbers mean. Score with `score
   last 20 scores (ties count ½), so any scale works.
 - **Paired comparison (`compare: paired`), experimental:** the challenger and the champion do the same task and
   the challenger scores 1 for a win, 0 for a loss, ½ for a tie. Differences between tasks cancel out, so the
-  same SPRT decides in far fewer uses. Evidence so far is one replay on a solver's settings
-  ([exp/README.md](exp/README.md)): unpaired, the champion reached 612 to 616 instructions per puzzle after 3,200
+  same SPRT decides in far fewer uses. Evidence so far is one replay on the settings of a puzzle solver (kept in a
+  separate test project, see [exp/README.md](exp/README.md)): unpaired, the champion reached 612 to 616 instructions per puzzle after 3,200
   evaluations; paired, it reached the best possible 547 within 1,600, with at most 3.5% false keeps. That world is
   small and its scores are deterministic, so pairing was perfect there. It has not been tried with human ratings.
 - **Thompson sampling:** each challenger has a Beta(a, b) posterior (`a += s`, `b += 1 − s`); the one with the

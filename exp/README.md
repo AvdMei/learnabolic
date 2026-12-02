@@ -45,3 +45,11 @@ The config is provisional until the timing runs below confirm about 45 s per run
    TODO: the noise figures in step 2 were measured at about 110 steps (battery speed); recompute them from the baseline and control rows of this run.
 4. Offline gate simulation: `node exp/simulation/simulateLearnabolicGate.mjs` and
    `/Users/avandermei/Applications/venv_prompt/bin/python -I exp/simulation/simulateSkillOptGate.py`.
+5. Gating under noise, plus learning what to propose (2026-12-02). This replaced step 3 as the main experiment: the 30 text edits
+   were few, hand-written and too expensive per decision to show a learning curve. Keep rules, among them Learnabolic's gate, climb
+   a measured table of solver settings for the Kaggle competition "Santa 2026 – The Elf Calculator".
+   IMPORTANT: that code, its data and its results are kept OUTSIDE this repository on purpose, in the sibling folder
+   `../kaggle_santa_2026_elf_calculator/` (experiment in `learnabolicGateExperiment/`, write-up in its `README.md`). The Kaggle project is the
+   test for Learnabolic; never commit any of it here. It imports `skills/learnabolic/scripts/core.mjs` and `cli.mjs` from this repository.
+   Outcome in short: Learnabolic's gate kept 0.1 to 0.5% false improvements against 21 to 32% for keep-if-lower, but was slower;
+   scoring champion and challenger on the same task was far faster, which led to `compare: paired` in the skill.
