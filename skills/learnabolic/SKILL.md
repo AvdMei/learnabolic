@@ -21,6 +21,10 @@ with the exact next command, so follow the output.
    - a user rating on the KR's scale in `.learnabolic/<skill>/goals.md` (ask sparingly, at most once per task);
    - implicit: output accepted unchanged = the top of the scale, heavily edited = the bottom;
    - any number you measure yourself (milliseconds, tests passed) with `--kr <id>`.
+   When `pick` also prints `ALSO USE <champion file>`, the skill is compared in pairs: do the **same task** once with
+   each of the two variants, score both results the same way, and report them together with the command it prints:
+   `CLI score <skill> <value of the challenger> --paired <value of the champion>`. If the user rates, show both results
+   without saying which is which.
 4. **When the output says `PROPOSE <direction>`:** copy the parent variant to the exact path it prints
    and make one **small delta edit** in that direction, aimed at the `north-star` in `goals.md` and
    informed by any `LESSON` lines printed above it. Never rewrite the whole thing, and never edit `goals.md`.

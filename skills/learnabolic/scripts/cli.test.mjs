@@ -187,3 +187,53 @@ test('a state.json from before the curiosity loop still loads and resolves its c
   assert.match(cli(cwd, 'status', 'demo'), /prediction error by direction: \(no resolved predictions yet\)/);
   assert.ok(!existsSync(inSkill(cwd, 'demo', 'lessons.md')));
 });
+
+// A tracked skill that compares in pairs, with one challenger v1 registered.
+function trackedInPairs(skill) {
+  const cwd = project(), goalsPath = inSkill(cwd, skill, 'goals.md');
+  writeFileSync(join(cwd, 'SKILL.md'), SOURCE);
+  cli(cwd, 'init', skill, '--from', 'SKILL.md', '--seed', '7');
+  writeFileSync(goalsPath, readFileSync(goalsPath, 'utf8').replace('curiosity: 0.5', 'curiosity: 0.5\ncompare: paired'));
+  challenge(cwd, skill, 'v1', 'tighten', 'quality:+0.1', { count: 0 });
+  return cwd;
+}
+
+test('compare: paired serves a challenger together with the champion and promotes on direct wins', () => {
+  const cwd = trackedInPairs('demo');
+  // No champion warm-up: the first pick already hands out the challenger, with the champion for the same task.
+  const picked = cli(cwd, 'pick', 'demo');
+  assert.match(picked, /^USE \S+v1\.md\nALSO USE \S+v0\.md: do the same task with the champion \(v0\) too and score both results$/m);
+  assert.match(picked, /^AFTER USE: .* score demo <value of v1> --paired <value of v0 on the same task> \[--kr quality\]$/m);
+  // Each score is one comparison on one task: 4 beats 2 is a full win, however the champion scored on other tasks.
+  assert.match(cli(cwd, 'score', 'demo', '4', '--paired', '2'), /^OK v1 s=1\.00 \(paired with v0, LLR 0\.18, n 1\)$/m);
+  assert.match(cli(cwd, 'score', 'demo', '3', '--paired', '9', '--variant', 'v1'), /^OK v1 s=0\.00 \(paired with v0, LLR -0\.04, n 2\)$/m);
+  assert.match(cli(cwd, 'score', 'demo', '5', '--paired', '5', '--variant', 'v1'), /^OK v1 s=0\.50 \(paired with v0, /m);
+  assert.deepEqual(state(cwd, 'demo').variants.v0.raw.quality, [2, 9, 5], 'the champion keeps its side of every pair');
+  let out = '';
+  for (let i = 0; i < 14 && !/^PROMOTED/m.test(out); i++) out = cli(cwd, 'score', 'demo', '8', '--paired', '6', '--variant', 'v1');
+  assert.match(out, /^PROMOTED v1 /m);
+  // With no challenger left, the new champion is served alone.
+  assert.equal(state(cwd, 'demo').champion, 'v1');
+  assert.match(cli(cwd, 'pick', 'demo'), /^USE \S+v1\.md\n(?!ALSO USE)/);
+});
+
+test('paired scoring fails clearly when a pair is missing, misplaced or not a number', () => {
+  const cwd = trackedInPairs('demo');
+  const error = (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8' }).stderr;
+  const missing = /^ERROR: goals\.md says "compare: paired", so v1 needs the champion's score .*\. Fix: add --paired .+\n$/;
+  assert.match(error('score', 'demo', '8', '--variant', 'v1'), missing);
+  const misplaced = /^ERROR: --paired is the champion's score next to a challenger's.*\. Fix: .+\n$/;
+  assert.match(error('score', 'demo', '8', '--paired', '6', '--variant', 'v0'), misplaced);
+  assert.match(error('score', 'demo', '8', '--paired', 'better', '--variant', 'v1'), /^ERROR: --paired must be a number, got "better"\. Fix: .+\n$/);
+  const goalsPath = inSkill(cwd, 'demo', 'goals.md');
+  writeFileSync(goalsPath, readFileSync(goalsPath, 'utf8').replace('compare: paired', 'compare: sometimes'));
+  assert.match(error('pick', 'demo'), /^ERROR: .*invalid line "compare: sometimes"\. Fix: use "compare: paired" or "compare: unpaired"\n$/);
+});
+
+test('without the compare line a challenger can still be scored as a pair, and plain scores work as before', () => {
+  const cwd = tracked('demo');
+  challenge(cwd, 'demo', 'v1', 'tighten', 'quality:+0.1', { count: 0 });
+  assert.doesNotMatch(cli(cwd, 'pick', 'demo'), /ALSO USE/);
+  assert.match(cli(cwd, 'score', 'demo', '4', '--paired', '2', '--variant', 'v1'), /^OK v1 s=1\.00 \(paired with v0, /m);
+  assert.match(cli(cwd, 'score', 'demo', '4', '--variant', 'v1'), /^OK v1 s=0\.25 \(LLR /m, '4 beats one of the champion\'s scores 9, 9, 9, 2');
+});

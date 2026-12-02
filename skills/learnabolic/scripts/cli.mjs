@@ -52,9 +52,13 @@ function load(skill) {
     const fix = 'use a number of 0 or more, e.g. "curiosity: 0.5"; 0 switches the curiosity loop off';
     fail(`${home(skill)}/goals.md has the invalid line "curiosity: ${weight}"`, fix);
   }
+  const compare = goals.keys.compare ?? 'unpaired';
+  if (!['paired', 'unpaired'].includes(compare)) {
+    fail(`${home(skill)}/goals.md has the invalid line "compare: ${compare}"`, 'use "compare: paired" or "compare: unpaired"');
+  }
   // goals.md lists the user's directions; the agent's own hypotheses add theirs while they are still being tested.
   const directions = [...ownDirections, ...state.hypotheses.filter(isActive).map((h) => h.direction)];
-  return { skill, state, goals, directions, ownDirections, curiosity };
+  return { skill, state, goals, directions, ownDirections, curiosity, paired: compare === 'paired' };
 }
 const save = (skill, state) => writeAtomic(join(home(skill), 'state.json'), `${JSON.stringify(state, null, 2)}\n`);
 
@@ -162,11 +166,15 @@ function init(skill, { from, seed }) {
 }
 
 function pick(skill) {
-  const loaded = load(skill), { state, goals } = loaded;
+  const loaded = load(skill), { state, goals, paired } = loaded;
   const rand = rng(state.seed), champ = state.variants[state.champion], open = challengers(state);
-  const serveChampion = !open.length || sampleCount(champ) < WARMUP || rand() < 0.5;
+  // IMPORTANT: with "compare: paired" every use of a challenger is a direct comparison: the champion does the SAME task,
+  // so differences between tasks cancel out. The champion then needs no uses of its own, and no warm-up.
+  const serveChampion = paired ? !open.length : !open.length || sampleCount(champ) < WARMUP || rand() < 0.5;
   const id = serveChampion ? state.champion : thompson(open.map(([cid, v]) => ({ id: cid, a: v.a, b: v.b })), rand);
+  const pairUp = paired && id !== state.champion;
   const out = [`USE ${variantPath(skill, id)}`];
+  if (pairUp) out.push(`ALSO USE ${variantPath(skill, state.champion)}: do the same task with the champion (${state.champion}) too and score both results`);
   if (open.length < MAX_CHALLENGERS) {
     if (!state.pending) state.pending = { id: `v${state.nextId++}`, parent: state.champion, ...nextDirection(loaded, rand) };
     const p = state.pending;
@@ -177,7 +185,10 @@ function pick(skill) {
       + '--predict <kr>:<delta> --why "<one-line hypothesis>"',
     );
   }
-  out.push(`AFTER USE: ${RUN} score ${skill} <value> [--kr ${goals.krs.map((kr) => kr.id).join('|')}]`);
+  const krFlag = `[--kr ${goals.krs.map((kr) => kr.id).join('|')}]`;
+  out.push(pairUp
+    ? `AFTER USE: ${RUN} score ${skill} <value of ${id}> --paired <value of ${state.champion} on the same task> ${krFlag}`
+    : `AFTER USE: ${RUN} score ${skill} <value> ${krFlag}`);
   state.seed = Math.floor(rand() * 2 ** 32);
   state.lastPick = id;
   log(state, 'pick', { variant: id });
@@ -237,7 +248,7 @@ function hypothesize(skill, question, { 'direction-name': name }) {
   return [`OK ${hypothesis.id} open: "${text}" is now the direction ${name}`, `NEXT: before the next use run: ${RUN} pick ${skill}`];
 }
 
-function score(skill, value, { kr, variant }) {
+function score(skill, value, { kr, variant, paired }) {
   const loaded = load(skill), { state, goals } = loaded;
   const raw = Number(value);
   if (value === undefined || value === '' || !Number.isFinite(raw)) fail(`score must be a number, got "${value}"`, `e.g. ${RUN} score ${skill} 8`);
@@ -246,17 +257,36 @@ function score(skill, value, { kr, variant }) {
   if (!['champion', 'challenger'].includes(v.status)) fail(`${id} is ${v.status}, so its scores no longer count`, `run: ${RUN} pick ${skill}`);
   const k = kr ? goals.krs.find((x) => x.id === kr) : goals.krs[0];
   if (!k) fail(`unknown KR "${kr}"`, `use one of: ${goals.krs.map((x) => x.id).join(', ')} (from goals.md)`);
-  const baseline = state.variants[state.champion].raw[k.id] ?? [];
-  if (v.status === 'challenger' && !baseline.length) fail(`champion ${state.champion} has no "${k.id}" scores to compare against`, `score the champion on --kr ${k.id} first`);
-  const s = v.status === 'champion' ? normalize(raw, k.spec, state.history[k.id]) : winRate(raw, baseline, / lower\b/.test(k.spec));
+  const champion = state.variants[state.champion], baseline = champion.raw[k.id] ?? [];
+  // --paired carries the champion's score on the same task. The challenger then wins, loses or ties that one comparison.
+  const championRaw = paired === undefined ? null : Number(paired);
+  const pairedExample = `e.g. ${RUN} score ${skill} 8 --paired 6`;
+  if (championRaw !== null && (paired === '' || !Number.isFinite(championRaw))) fail(`--paired must be a number, got "${paired}"`, pairedExample);
+  if (championRaw !== null && v.status === 'champion') {
+    fail(`--paired is the champion's score next to a challenger's, and ${id} is the champion itself`, `score it alone: ${RUN} score ${skill} ${value}`);
+  }
+  if (loaded.paired && v.status === 'challenger' && championRaw === null) {
+    const fix = `add --paired <value of ${state.champion}>, ${pairedExample}`;
+    fail(`goals.md says "compare: paired", so ${id} needs the champion's score on the same task`, fix);
+  }
+  if (v.status === 'challenger' && championRaw === null && !baseline.length) {
+    fail(`champion ${state.champion} has no "${k.id}" scores to compare against`, `score the champion on --kr ${k.id} first`);
+  }
+  const lowerIsBetter = / lower\b/.test(k.spec);
+  const opponent = championRaw === null ? baseline : [championRaw];
+  const s = v.status === 'champion' ? normalize(raw, k.spec, state.history[k.id]) : winRate(raw, opponent, lowerIsBetter);
   pushCapped(v.raw, k.id, raw);
   pushCapped(state.history, k.id, raw);
+  if (championRaw !== null) {
+    pushCapped(champion.raw, k.id, championRaw);
+    pushCapped(state.history, k.id, championRaw);
+  }
   const out = [];
   if (v.status === 'champion') out.push(`OK ${id} (champion) s=${fmt(s)}`);
   else {
     Object.assign(v, { a: v.a + s, b: v.b + 1 - s, llr: sprtStep(v.llr, s), n: v.n + 1, sSum: v.sSum + s });
     const decision = sprt(v.llr, v.n);
-    if (decision === 'continue') out.push(`OK ${id} s=${fmt(s)} (LLR ${fmt(v.llr)}, n ${v.n})`);
+    if (decision === 'continue') out.push(`OK ${id} s=${fmt(s)} (${championRaw === null ? '' : `paired with ${state.champion}, `}LLR ${fmt(v.llr)}, n ${v.n})`);
     else out.push(...decide(loaded, id, decision === 'promote'));
   }
   log(state, 'score', { variant: id, direction: v.direction, s });
@@ -373,7 +403,7 @@ function exportSkill(skill) {
 const COMMANDS = {
   init: { flags: ['from', 'seed'], run: (p, f) => init(p[0], f) },
   pick: { flags: [], run: (p) => pick(p[0]) },
-  score: { flags: ['kr', 'variant'], run: (p, f) => score(p[0], p[1], f) },
+  score: { flags: ['kr', 'variant', 'paired'], run: (p, f) => score(p[0], p[1], f) },
   propose: { flags: ['direction', 'predict', 'why'], run: (p, f) => propose(p[0], p[1], f) },
   hypothesize: { flags: ['direction-name'], run: (p, f) => hypothesize(p[0], p[1], f) },
   status: { flags: [], run: (p) => status(p[0]) },
