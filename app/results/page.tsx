@@ -101,7 +101,7 @@ export default function ResultsPage() {
             { label: 'Leader on 1 December', value: BASELINES.leaderOnFirstOfDecember },
           ]}
         />
-        <p className="muted">Spent on proposals: {DOLLARS_SPENT === null ? 'pending' : `$${DOLLARS_SPENT.toFixed(2)}`}.</p>
+        <p className="muted">Spent on proposals: {DOLLARS_SPENT === null ? 'pending' : `about $${DOLLARS_SPENT.toFixed(2)}`}.</p>
       </Window>
 
       <Window title="what we learned">

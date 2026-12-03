@@ -18,10 +18,11 @@ export type KeepRuleArm = {
   finalLargerSearchWithGuide: number | null; // the same, with the self-trained guide
 };
 
-export const RUN_IS_FINISHED = false;
-export const EQUAL_DECISIONS: number | null = null;
-export const DOLLARS_SPENT: number | null = null;
-export const SUBMISSION_TOTAL: number | null = null;
+export const RUN_IS_FINISHED = true;
+export const EQUAL_DECISIONS: number | null = 12; // Learnabolic judged 12 edits, the fewest
+// WARNING: approximate. The cost counter restarted with each of the three starts of the run (about 1.4 + 1.1 + 5.07).
+export const DOLLARS_SPENT: number | null = 7.5;
+export const SUBMISSION_TOTAL: number | null = 235_183; // shortest valid program per puzzle over all arms; not yet uploaded to Kaggle
 
 export const BASELINES = {
   kaggleSampleSubmission: 1_490_379,
@@ -36,22 +37,63 @@ export const ARMS: KeepRuleArm[] = [
   {
     name: 'Karpathy',
     rule: 'One measurement on a fixed sample of 20 puzzles. Keep when lower than the champion’s stored value.',
-    decisions: null, decisionsOnHighEffortProposals: null, sampleMeasurements: null, kept: null, keptAndReallyBetter: null, keptButInvalid: null,
-    finalSmallSearch: null, afterEqualDecisionsSmallSearch: null, finalLargerSearch: null, finalLargerSearchWithGuide: null,
+    decisions: 76, decisionsOnHighEffortProposals: 21, sampleMeasurements: 77, kept: 17, keptAndReallyBetter: 13, keptButInvalid: 0,
+    finalSmallSearch: 237_555, afterEqualDecisionsSmallSearch: 538_404, finalLargerSearch: null, finalLargerSearchWithGuide: null,
   },
   {
     name: 'SkillOpt',
     rule: 'Mean over four fixed samples must beat the champion’s cached mean (SkillOpt’s own gate code).',
-    decisions: null, decisionsOnHighEffortProposals: null, sampleMeasurements: null, kept: null, keptAndReallyBetter: null, keptButInvalid: null,
-    finalSmallSearch: null, afterEqualDecisionsSmallSearch: null, finalLargerSearch: null, finalLargerSearchWithGuide: null,
+    decisions: 50, decisionsOnHighEffortProposals: 18, sampleMeasurements: 205, kept: 18, keptAndReallyBetter: 17, keptButInvalid: 0,
+    finalSmallSearch: 264_305, afterEqualDecisionsSmallSearch: 465_460, finalLargerSearch: null, finalLargerSearchWithGuide: null,
   },
   {
     name: 'Learnabolic',
     rule: 'Champion and challenger on the same fresh sample, pair after pair, until its sequential test decides.',
-    decisions: null, decisionsOnHighEffortProposals: null, sampleMeasurements: null, kept: null, keptAndReallyBetter: null, keptButInvalid: null,
-    finalSmallSearch: null, afterEqualDecisionsSmallSearch: null, finalLargerSearch: null, finalLargerSearchWithGuide: null,
+    decisions: 12, decisionsOnHighEffortProposals: 3, sampleMeasurements: 1341, kept: 10, keptAndReallyBetter: 10, keptButInvalid: 0,
+    finalSmallSearch: 265_204, afterEqualDecisionsSmallSearch: 265_204, finalLargerSearch: null, finalLargerSearchWithGuide: null,
   },
 ];
 
-// Written when the run ended; empty until then.
-export const WHAT_WE_LEARNED: { title: string; text: string }[] = [];
+// IMPORTANT: one run per arm. These are observations from a single run, not proven differences between the rules.
+export const WHAT_WE_LEARNED: { title: string; text: string }[] = [
+  {
+    title: 'Every rule more than halved the program length',
+    text:
+      'From 547,087 instructions the three rules ended at 237,555 (Karpathy), 264,305 (SkillOpt) and 265,204 (Learnabolic). ' +
+      'The edits proposed by the model did far more than a larger search (462,058) or the self-trained guide (372,239). ' +
+      'The proposer mattered more than the keep rule.',
+  },
+  {
+    title: 'The simplest rule ended lowest, because it judged the most edits',
+    text:
+      'In the same time Karpathy’s rule judged 76 edits with one measurement each, SkillOpt 50 with four, Learnabolic 12 with about 110 each. ' +
+      'On this task good edits were large and easy to see, so judging many edits quickly beat judging few edits carefully.',
+  },
+  {
+    title: 'Learnabolic kept no false improvement, and paid for it in speed',
+    text:
+      'All 10 edits Learnabolic kept were really better on all 1,000 puzzles. SkillOpt kept 1 edit out of 18 that was not better, Karpathy 4 out of 17. ' +
+      'No rule kept a solver that produced an invalid program, and the false keeps did not stop Karpathy’s rule from ending lowest.',
+  },
+  {
+    title: 'Per edit judged, Learnabolic was ahead; per hour, it was behind',
+    text:
+      'After 12 judged edits Learnabolic stood at 265,204, SkillOpt at 465,460 and Karpathy at 538,404. ' +
+      'That flatters Learnabolic: it picks which of three open edits to test and used 35 proposals for those 12 decisions. ' +
+      'After 35 judged edits, SkillOpt stood at 269,876 and Karpathy at 305,397.',
+  },
+  {
+    title: 'What to change in Learnabolic',
+    text:
+      'When one challenger is promoted, the two other open challengers are dropped without a verdict; about 20 of its 35 were never judged. ' +
+      'An edit that is about as good as the champion can cost up to 200 paired samples. Both are costs of the loop around the test, not of the test itself.',
+  },
+  {
+    title: 'Limits of this comparison',
+    text:
+      'One run per rule. The rules did not get the same number of proposals: ' +
+      'a fault in our driver held SkillOpt and Learnabolic back in the first 11 minutes. ' +
+      'The proposer went from medium to high effort during the run, at a different point for each rule. ' +
+      'Whether statistical gating gives a better final result is not settled by this run.',
+  },
+];
