@@ -8,6 +8,7 @@ WARNING: seeds 42, 1001..1006 (noise measurement) and 2001..2010 (true-effect me
 9001..9008 are seen by no keep rule and by no earlier measurement.
 """
 
+import argparse
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,7 @@ class Experiment:
     repeats: int
     checkpoints: tuple[int, ...]
     held_out_seeds: tuple[int, ...]
+    flag: str = ""  # command-line flag that selects this experiment; empty for the real one
 
     @property
     def logs(self) -> Path:
@@ -36,9 +38,26 @@ class Experiment:
 
 REAL = Experiment(name="keepRules", repeats=4, checkpoints=(100, 300), held_out_seeds=tuple(range(9001, 9009)))
 # A 15-minute check of the plumbing (GPU, API key, pause and resume). Its logs are separate and are never analysed as results.
-SMOKE = Experiment(name="keepRulesSmoke", repeats=1, checkpoints=(5,), held_out_seeds=(9001, 9002))
+SMOKE = Experiment(name="keepRulesSmoke", repeats=1, checkpoints=(5,), held_out_seeds=(9001, 9002), flag="--smoke")
+# A one-hour test (asked for by the user on 2026-12-03, before the real run): 3 arms x 25 runs + at most 8 held-out runs, about 37.5 s each.
+# WARNING: NOT a result. One repeat cannot separate the rules, and in 25 runs (12 pairs) the Learnabolic rule cannot promote at all:
+# it needs at least 13 wins in a row. The test shows whether everything works, how good and how varied the proposals are, how
+# stable the step counts are and what the proposer costs. Its logs are separate and are never mixed with the real experiment.
+ONE_HOUR_TEST = Experiment(name="keepRulesOneHourTest", repeats=1, checkpoints=(25,), held_out_seeds=(9001, 9002), flag="--one-hour-test")
 HELD_OUT_COLUMNS = ("session", "finishedAt", "script", "seed", "status", "val_bpb", "num_steps", "training_seconds", "total_seconds",
                     "num_params_M", "wall_seconds")
+
+
+def add_experiment_flags(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--smoke", action="store_true", help="the 15-minute plumbing check: 1 repeat, 5 runs per arm, 2 held-out seeds (NOT a result)")
+    group.add_argument("--one-hour-test", action="store_true", help="the one-hour test: 1 repeat, 25 runs per arm, 2 held-out seeds (NOT a result)")
+
+
+def experiment_from_flags(arguments: argparse.Namespace) -> Experiment:
+    if arguments.smoke:
+        return SMOKE
+    return ONE_HOUR_TEST if arguments.one_hour_test else REAL
 
 
 def load_state(experiment: Experiment, repeat: int, arm: str) -> dict:

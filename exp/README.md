@@ -83,6 +83,8 @@ The config is provisional until the timing runs below confirm about 45 s per run
    Run (own terminal, MAINS POWER, `ANTHROPIC_API_KEY` set in that terminal only). First the 15-minute plumbing check, then the real run:
    `caffeinate -i /Users/avandermei/Applications/venv_prompt/bin/python exp/keepRulesOnAutoresearchLoop/runThreeKeepRulesOnAutoresearchLoop.py --smoke`
    `caffeinate -i /Users/avandermei/Applications/venv_prompt/bin/python exp/keepRulesOnAutoresearchLoop/runThreeKeepRulesOnAutoresearchLoop.py`
+   With `--one-hour-test` instead of `--smoke`: one repeat, 25 runs per arm, 2 held-out seeds, about one hour, logs in
+   `exp/logs/keepRulesOneHourTest/`. Not a result: in 25 runs the Learnabolic rule cannot promote (it needs 13 wins in a row).
    About 37.5 s per run: checkpoint 100 after about 15 hours (1,200 runs, proposer calls, 1.1 h held-out scoring), checkpoint 300 after about 40.
    Unplugging or closing the lid pauses it; the same command continues after any stop. Everything is in `exp/logs/keepRules/` (not in git):
    `state/` (one JSON per arm and repeat with every run and decision), `proposals/`, `scripts/`, `runLogs/`, `heldOut.tsv`, `sessions.jsonl`

@@ -14,7 +14,7 @@ import random
 from datetime import datetime
 
 from runTrainingScriptOnMainsPowerOnly import STARTING_SCRIPT, ScriptStore, refuse_low_power_mode, run_on_mains_power, verify_frozen_files
-from settingsAndSavedStateOfKeepRulesExperiment import HELD_OUT_COLUMNS, REAL, SMOKE, Experiment, champion_after, load_state
+from settingsAndSavedStateOfKeepRulesExperiment import HELD_OUT_COLUMNS, Experiment, add_experiment_flags, champion_after, experiment_from_flags, load_state
 
 
 def read_held_out_rows(experiment: Experiment) -> list[dict]:
@@ -61,9 +61,9 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--checkpoint", type=int, required=True, help="runs per arm at which each arm's champion is taken (100 or 300)")
-    parser.add_argument("--smoke", action="store_true", help="score the 15-minute plumbing check instead of the real experiment")
+    add_experiment_flags(parser)
     arguments = parser.parse_args()
-    experiment = SMOKE if arguments.smoke else REAL
+    experiment = experiment_from_flags(arguments)
     if arguments.checkpoint not in experiment.checkpoints:
         parser.error(f"--checkpoint must be one of {experiment.checkpoints}")
     verify_frozen_files()

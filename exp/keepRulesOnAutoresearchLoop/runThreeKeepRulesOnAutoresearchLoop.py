@@ -8,7 +8,7 @@ Run from your own terminal (the Claude sandbox cannot reach the GPU), on MAINS P
 
   caffeinate -i /Users/avandermei/Applications/venv_prompt/bin/python exp/keepRulesOnAutoresearchLoop/runThreeKeepRulesOnAutoresearchLoop.py
 
-Add --smoke for a 15-minute check of the plumbing first (separate logs, never analysed as a result).
+Add --smoke for a 15-minute check of the plumbing, or --one-hour-test for a one-hour test (separate logs, never analysed as a result).
 
 Pausing: unplug or close the lid whenever you like. On battery the loop waits; a run that was interrupted is thrown away and
 redone; back on mains it continues by itself. After Ctrl-C, a crash or a restart, the same command continues where it stopped:
@@ -28,7 +28,7 @@ from runTrainingScriptOnMainsPowerOnly import (
     STARTING_SCRIPT, ScriptStore, describe_machine_and_commit, refuse_low_power_mode, run_on_mains_power, verify_frozen_files,
 )
 from scoreChampionsOnHeldOutSeeds import read_held_out_rows, score_champions
-from settingsAndSavedStateOfKeepRulesExperiment import REAL, SMOKE, Experiment, save_state
+from settingsAndSavedStateOfKeepRulesExperiment import Experiment, add_experiment_flags, experiment_from_flags, save_state
 
 
 def start_session(experiment: Experiment) -> int:
@@ -109,8 +109,8 @@ def run_until(experiment: Experiment, arms: list, budget: int, scripts: ScriptSt
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--smoke", action="store_true", help="15-minute check of the plumbing: 1 repeat, 5 runs per arm, 2 held-out seeds")
-    experiment = SMOKE if parser.parse_args().smoke else REAL
+    add_experiment_flags(parser)
+    experiment = experiment_from_flags(parser.parse_args())
     verify_frozen_files()
     refuse_low_power_mode()
     scripts = ScriptStore(experiment.logs / "scripts")
@@ -123,10 +123,9 @@ def main() -> None:
     for checkpoint in experiment.checkpoints:
         run_until(experiment, arms, checkpoint, scripts, steps_by_script, session)
         score_champions(experiment, checkpoint, scripts, steps_by_script, session)
-        flag = " --smoke" if experiment is SMOKE else ""
         print(f"== Checkpoint {checkpoint} is complete after {(time.time() - started) / 3600:.1f} h in this session. Tell Claude, or see the result with:\n"
               f"   /Users/avandermei/Applications/venv_prompt/bin/python exp/keepRulesOnAutoresearchLoop/compareKeepRulesOnHeldOutSeeds.py "
-              f"--checkpoint {checkpoint}{flag}", flush=True)
+              f"--checkpoint {checkpoint} {experiment.flag}".rstrip(), flush=True)
     print("== Done.", flush=True)
 
 

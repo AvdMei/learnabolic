@@ -24,7 +24,7 @@ import json
 from decideKeepOrDiscardForEachArm import ARMS, SOFT_BPB_RANGE
 from runTrainingScriptOnMainsPowerOnly import STARTING_SCRIPT, script_hash
 from scoreChampionsOnHeldOutSeeds import read_held_out_rows
-from settingsAndSavedStateOfKeepRulesExperiment import REAL, SMOKE, Experiment, champion_after, load_state
+from settingsAndSavedStateOfKeepRulesExperiment import REAL, Experiment, add_experiment_flags, champion_after, experiment_from_flags, load_state
 
 # Claude Haiku 5.5 list price in US dollars per million tokens (prompts up to 100K tokens), as of 2026-11-03.
 HAIKU_DOLLARS_PER_MILLION_INPUT, HAIKU_DOLLARS_PER_MILLION_OUTPUT = 0.10, 0.50
@@ -92,16 +92,16 @@ def signed(value: float | None) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--checkpoint", type=int, required=True, help="runs per arm at which each arm's champion is taken (100 or 300)")
-    parser.add_argument("--smoke", action="store_true", help="look at the 15-minute plumbing check (NOT a result)")
+    add_experiment_flags(parser)
     arguments = parser.parse_args()
-    experiment = SMOKE if arguments.smoke else REAL
+    experiment = experiment_from_flags(arguments)
     if arguments.checkpoint not in experiment.checkpoints:
         parser.error(f"--checkpoint must be one of {experiment.checkpoints}")
     checkpoint, starting_script, held_out = arguments.checkpoint, script_hash(STARTING_SCRIPT), held_out_bpb_by_script(experiment)
 
     print(f"# Keep rules at {checkpoint} runs per arm ({experiment.name}; val_bpb, positive gain = better than the starting script)\n")
-    if experiment is SMOKE:
-        print("WARNING: this is the plumbing check, not a result.\n")
+    if experiment is not REAL:
+        print("WARNING: this is a test of the plumbing with one repeat, NOT a result.\n")
     print("| arm | repeat | decisions | kept | champion unchanged | believed gain | held-out gain | fooled itself by | failed held-out runs |")
     print("|---|---|---|---|---|---|---|---|---|")
     gains: dict[str, list[float | None]] = {arm: [] for arm in ARMS}
