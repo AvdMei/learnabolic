@@ -3,7 +3,9 @@
 Budget: every arm gets the same number of training runs. A crashed run counts as a run. Held-out scoring is outside the budget.
 IMPORTANT: the two checkpoints (100 and 300 runs per arm) were fixed before any run and BOTH are reported, whatever they show.
 The number of repeats is not extended after looking at results.
-Seeds: Karpathy 42; SkillOpt 3001..3004; Learnabolic 100000 + 10000 * repeat + pair number; held-out 9001..9008.
+Seeds: Karpathy 42; SkillOpt 3001..3004; Learnabolic 100000 (faster arm: 200000) + 10000 * repeat + pair number; held-out 9001..9008.
+IMPORTANT: the arm `learnabolicFaster` was added on 2026-12-03 after the one-hour test, before any run of the real experiment.
+It is exploratory: the three planned arms are the main comparison (see LearnabolicFasterArm).
 WARNING: seeds 42, 1001..1006 (noise measurement) and 2001..2010 (true-effect measurement) were used before; the held-out seeds
 9001..9008 are seen by no keep rule and by no earlier measurement.
 """
@@ -23,6 +25,7 @@ class Experiment:
     repeats: int
     checkpoints: tuple[int, ...]
     held_out_seeds: tuple[int, ...]
+    arms: tuple[str, ...] = tuple(ARMS)
     flag: str = ""  # command-line flag that selects this experiment; empty for the real one
 
     @property
@@ -33,7 +36,7 @@ class Experiment:
         return self.logs / "state" / f"repeat{repeat}_{arm}.json"
 
     def instances(self) -> list[tuple[int, str]]:
-        return [(repeat, arm) for repeat in range(1, self.repeats + 1) for arm in ARMS]
+        return [(repeat, arm) for repeat in range(1, self.repeats + 1) for arm in self.arms]
 
 
 REAL = Experiment(name="keepRules", repeats=4, checkpoints=(100, 300), held_out_seeds=tuple(range(9001, 9009)))
@@ -43,7 +46,8 @@ SMOKE = Experiment(name="keepRulesSmoke", repeats=1, checkpoints=(5,), held_out_
 # WARNING: NOT a result. One repeat cannot separate the rules, and in 25 runs (12 pairs) the Learnabolic rule cannot promote at all:
 # it needs at least 13 wins in a row. The test shows whether everything works, how good and how varied the proposals are, how
 # stable the step counts are and what the proposer costs. Its logs are separate and are never mixed with the real experiment.
-ONE_HOUR_TEST = Experiment(name="keepRulesOneHourTest", repeats=1, checkpoints=(25,), held_out_seeds=(9001, 9002), flag="--one-hour-test")
+ONE_HOUR_TEST = Experiment(name="keepRulesOneHourTest", repeats=1, checkpoints=(25,), held_out_seeds=(9001, 9002), flag="--one-hour-test",
+                           arms=("karpathy", "skillopt", "learnabolic"))  # as it was run on 2026-12-03, before the fourth arm existed
 HELD_OUT_COLUMNS = ("session", "finishedAt", "script", "seed", "status", "val_bpb", "num_steps", "training_seconds", "total_seconds",
                     "num_params_M", "wall_seconds")
 

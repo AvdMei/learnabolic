@@ -62,6 +62,12 @@ The config is provisional until the timing runs below confirm about 45 s per run
    | `karpathy` | one run, kept when `val_bpb` is lower than the champion's one stored run | 42, always (as in his `train.py`) |
    | `skillopt` | real `evaluate_gate` (commit `8e17c25`), metric `soft`; mean of 4 runs must beat the champion's cached mean | 3001..3004, fixed |
    | `learnabolic` | real `core.mjs` SPRT (60% vs 50%, alpha = beta = 0.1, cap 200) in `compare: paired` mode, up to 3 challengers, Thompson sampling | fresh seed per pair, `100000 + 10000 * repeat + pair` |
+   | `learnabolicFaster` | the same gate with the SPRT asking 75% vs 50% (6 wins in a row promote, 4 losses reject). EXPLORATORY | fresh seed per pair, `200000 + 10000 * repeat + pair` |
+
+   The fourth arm was added on 2026-12-03, after the one-hour test and before any real run. In that test (one repeat, 25 runs per arm, not a
+   result) the shipped Learnabolic setting could not promote an edit that won 6 pairs out of 6: it needs 13 wins in a row, 26 runs per
+   promotion, against 1 run for Karpathy and 4 for SkillOpt. The planned comparison stays the first three arms; the fourth shows whether
+   the gate's idea works with a faster setting, and its setting was chosen after looking at data. `core.mjs` accepts it, `cli.mjs` does not.
 
    Decisions taken with the user before any run:
    - Proposer: Claude Haiku 5.5 (`claude-haiku-5-5`, effort medium) through the Anthropic API, one call per proposal, about $4 in total.
@@ -85,7 +91,7 @@ The config is provisional until the timing runs below confirm about 45 s per run
    `caffeinate -i /Users/avandermei/Applications/venv_prompt/bin/python exp/keepRulesOnAutoresearchLoop/runThreeKeepRulesOnAutoresearchLoop.py`
    With `--one-hour-test` instead of `--smoke`: one repeat, 25 runs per arm, 2 held-out seeds, about one hour, logs in
    `exp/logs/keepRulesOneHourTest/`. Not a result: in 25 runs the Learnabolic rule cannot promote (it needs 13 wins in a row).
-   About 37.5 s per run: checkpoint 100 after about 15 hours (1,200 runs, proposer calls, 1.1 h held-out scoring), checkpoint 300 after about 40.
+   About 37.6 s per run: checkpoint 100 after about 19 hours (1,600 runs, proposer calls, up to 1.4 h held-out scoring), checkpoint 300 after about 53.
    Unplugging or closing the lid pauses it; the same command continues after any stop. Everything is in `exp/logs/keepRules/` (not in git):
    `state/` (one JSON per arm and repeat with every run and decision), `proposals/`, `scripts/`, `runLogs/`, `heldOut.tsv`, `sessions.jsonl`
    (commit, hardware, software and settings of every start).

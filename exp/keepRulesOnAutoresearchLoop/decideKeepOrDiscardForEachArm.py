@@ -1,12 +1,13 @@
-"""The three keep rules, each as a small state machine that asks for ONE training run at a time and records its result.
+"""The keep rules, each as a small state machine that asks for ONE training run at a time and records its result.
 
-All three arms run Karpathy's loop (propose an edit to the champion, train, decide) and differ only in the decision:
+All arms run Karpathy's loop (propose an edit to the champion, train, decide) and differ only in the decision:
 
 - KarpathyArm:    one run of the candidate on seed 42; kept when its val_bpb is lower than the champion's stored val_bpb.
 - SkillOptArm:    the candidate's mean score on 4 fixed selection seeds must beat the champion's CACHED mean (never re-measured),
                   decided by the real `evaluate_gate` of microsoft/SkillOpt (commit 8e17c25, third_party/SkillOpt).
 - LearnabolicArm: "compare: paired" mode. Challenger and champion both train on the same fresh seed; the challenger wins or loses
                   that pair; Learnabolic's real SPRT (core.mjs: 60% vs 50%, alpha = beta = 0.1, cap 200) promotes or rejects.
+- LearnabolicFasterArm: the same, with the SPRT asking "75% vs 50%". EXPLORATORY, added after the one-hour test (see the class).
 
 The state of an arm is a plain dict (saved as JSON after every run), so a stopped loop continues exactly where it was.
 IMPORTANT: val_bpb is LOWER-is-better everywhere in this file. Only SkillOpt's "soft" score is higher-is-better (see to_soft).
@@ -161,10 +162,12 @@ class LearnabolicArm:
     """Learnabolic's gate in "compare: paired" mode: Thompson sampling over up to 3 challengers, SPRT on paired wins."""
 
     name = "learnabolic"
+    sprt_p1: float | None = None  # None = the default shipped in core.mjs (0.6)
+    first_pair_seed = LEARNABOLIC_FIRST_PAIR_SEED
 
-    @staticmethod
-    def new_state(starting_script: str, repeat: int) -> dict:
-        return {"arm": "learnabolic", "repeat": repeat, "champion": starting_script, "proposalsForChampion": 0, "open": [], "rngSeed": repeat, "pairs": 0,
+    @classmethod
+    def new_state(cls, starting_script: str, repeat: int) -> dict:
+        return {"arm": cls.name, "repeat": repeat, "champion": starting_script, "proposalsForChampion": 0, "open": [], "rngSeed": repeat, "pairs": 0,
                 "pending": None, "decisions": [], "runs": []}
 
     def __init__(self, state: dict, propose: Propose) -> None:
@@ -184,7 +187,7 @@ class LearnabolicArm:
             s["pairs"] += 1
             # The two runs of a pair alternate in order, so neither side is always the one that runs on the warmer machine.
             order = ["challenger", "champion"] if s["pairs"] % 2 else ["champion", "challenger"]
-            s["pending"] = {"challenger": picked["id"], "seed": LEARNABOLIC_FIRST_PAIR_SEED + 10_000 * s["repeat"] + s["pairs"], "order": order, "done": {}}
+            s["pending"] = {"challenger": picked["id"], "seed": self.first_pair_seed + 10_000 * s["repeat"] + s["pairs"], "order": order, "done": {}}
         pending = s["pending"]
         role = next(role for role in pending["order"] if role not in pending["done"])
         return {"script": pending["challenger"] if role == "challenger" else s["champion"], "seed": pending["seed"], "role": role}
@@ -202,6 +205,8 @@ class LearnabolicArm:
         else:
             # A failed run loses its pair: the challenger loses (0) when only it failed, wins (1) when only the champion failed.
             request["s"] = 0.5 if challenger_bpb is None and champion_bpb is None else (0.0 if challenger_bpb is None else 1.0)
+        if self.sprt_p1 is not None:
+            request["p1"] = self.sprt_p1
         scored = ask_learnabolic(request)
         entry.update(a=scored["a"], b=scored["b"], llr=scored["llr"], n=scored["n"])
         if not math.isfinite(entry["llr"]):
@@ -218,4 +223,18 @@ class LearnabolicArm:
         s["pending"] = None
 
 
-ARMS = {arm.name: arm for arm in (KarpathyArm, SkillOptArm, LearnabolicArm)}
+class LearnabolicFasterArm(LearnabolicArm):
+    """Learnabolic's gate with the SPRT asking "wins 75% of the time rather than 50%": 6 wins in a row promote, 4 losses reject.
+
+    WARNING: EXPLORATORY, not the shipped skill and not part of the plan made before any run. It was added on 2026-12-03 after
+    the one-hour test (exp/logs/keepRulesOneHourTest), where the shipped setting (60% vs 50%, at least 13 wins in a row = 26 runs
+    per promotion) could not promote an edit that won 6 pairs out of 6. core.mjs accepts p1, but the skill's cli.mjs does not
+    offer it. Report this arm separately from the three planned ones; its setting was chosen after looking at data.
+    """
+
+    name = "learnabolicFaster"
+    sprt_p1 = 0.75
+    first_pair_seed = 200_000  # + 10_000 * repeat + pair number: its own seeds, shared with no other arm
+
+
+ARMS = {arm.name: arm for arm in (KarpathyArm, SkillOptArm, LearnabolicArm, LearnabolicFasterArm)}

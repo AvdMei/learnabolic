@@ -1,4 +1,4 @@
-"""Analysis: compare the three keep rules on the held-out score of each arm's champion at a checkpoint. No GPU, no model calls.
+"""Analysis: compare the keep rules on the held-out score of each arm's champion at a checkpoint. No GPU, no model calls.
 
   /Users/avandermei/Applications/venv_prompt/bin/python exp/keepRulesOnAutoresearchLoop/compareKeepRulesOnHeldOutSeeds.py --checkpoint 100
 
@@ -15,13 +15,15 @@ IMPORTANT, how to read the numbers:
   of every intermediate champion); only the champion as a whole is.
 - The p-value is an exact permutation test on the per-repeat held-out gains of two arms. With 4 repeats per arm it cannot go
   below 0.029, and it is reported for both fixed checkpoints (100 and 300 runs), whatever they show.
+- `learnabolicFaster` is EXPLORATORY: its setting was chosen after the one-hour test. The planned comparison is between the
+  other three arms; with six pairs of arms tested, a single p of 0.029 is weak evidence.
 """
 
 import argparse
 import itertools
 import json
 
-from decideKeepOrDiscardForEachArm import ARMS, SOFT_BPB_RANGE
+from decideKeepOrDiscardForEachArm import SOFT_BPB_RANGE
 from runTrainingScriptOnMainsPowerOnly import STARTING_SCRIPT, script_hash
 from scoreChampionsOnHeldOutSeeds import read_held_out_rows
 from settingsAndSavedStateOfKeepRulesExperiment import REAL, Experiment, add_experiment_flags, champion_after, experiment_from_flags, load_state
@@ -104,8 +106,8 @@ def main() -> None:
         print("WARNING: this is a test of the plumbing with one repeat, NOT a result.\n")
     print("| arm | repeat | decisions | kept | champion unchanged | believed gain | held-out gain | fooled itself by | failed held-out runs |")
     print("|---|---|---|---|---|---|---|---|---|")
-    gains: dict[str, list[float | None]] = {arm: [] for arm in ARMS}
-    for arm in ARMS:
+    gains: dict[str, list[float | None]] = {arm: [] for arm in experiment.arms}
+    for arm in experiment.arms:
         for repeat in range(1, experiment.repeats + 1):
             state = load_state(experiment, repeat, arm)
             champion = champion_after(state, checkpoint)
@@ -128,6 +130,8 @@ def main() -> None:
             print(f"\nWARNING: a champion of '{arm}' FAILED on a held-out seed (crashed, diverged or too slow). That is a result in itself: "
                   "the rule kept a script that does not run reliably. Its mean gain is not computed and it is left out of the tests below.\n")
 
+    if "learnabolicFaster" in experiment.arms:
+        print("\nNOTE: learnabolicFaster is exploratory (setting chosen after the one-hour test); the planned comparison is the other three arms.")
     print("\n| comparison | difference in mean held-out gain | exact permutation p |")
     print("|---|---|---|")
     for first, second in itertools.combinations(complete, 2):

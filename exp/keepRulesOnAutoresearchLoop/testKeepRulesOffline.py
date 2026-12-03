@@ -15,7 +15,7 @@ import unittest
 
 import decideKeepOrDiscardForEachArm as arms_module
 from compareKeepRulesOnHeldOutSeeds import held_out_gain, permutation_p_value
-from decideKeepOrDiscardForEachArm import SKILLOPT_GATE, KarpathyArm, LearnabolicArm, SkillOptArm, ask_learnabolic, to_soft
+from decideKeepOrDiscardForEachArm import SKILLOPT_GATE, KarpathyArm, LearnabolicArm, LearnabolicFasterArm, SkillOptArm, ask_learnabolic, to_soft
 from proposeEditToTrainingScriptWithClaudeHaiku import PROTECTED_TAIL_MARKER, ProposalRejected, apply_proposed_edits
 from runTrainingScriptOnMainsPowerOnly import EXP, STARTING_SCRIPT, script_hash, stop_if_machine_speed_changed
 from settingsAndSavedStateOfKeepRulesExperiment import REAL, champion_after
@@ -75,10 +75,10 @@ class ProposalChecks(unittest.TestCase):
 
 
 class LearnabolicGate(unittest.TestCase):
-    def score(self, pairs: int, challenger_bpb: float, champion_bpb: float) -> list[str]:
+    def score(self, pairs: int, challenger_bpb: float, champion_bpb: float, **options: float) -> list[str]:
         entry, decisions = {"a": 1, "b": 1, "llr": 0, "n": 0}, []
         for _ in range(pairs):
-            answer = ask_learnabolic({"op": "score", **entry, "challengerBpb": challenger_bpb, "championBpb": champion_bpb})
+            answer = ask_learnabolic({"op": "score", **entry, **options, "challengerBpb": challenger_bpb, "championBpb": champion_bpb})
             entry = {key: answer[key] for key in entry}
             decisions.append(answer["decision"])
         return decisions
@@ -88,6 +88,11 @@ class LearnabolicGate(unittest.TestCase):
 
     def test_ten_straight_losses_reject(self):
         self.assertEqual(self.score(10, 1.82, 1.80), ["continue"] * 9 + ["reject"])
+
+    def test_faster_setting_promotes_after_six_straight_wins_and_rejects_after_four_losses(self):
+        p1 = LearnabolicFasterArm.sprt_p1
+        self.assertEqual(self.score(6, 1.80, 1.82, p1=p1), ["continue"] * 5 + ["promote"])
+        self.assertEqual(self.score(4, 1.82, 1.80, p1=p1), ["continue"] * 3 + ["reject"])
 
     def test_pick_is_reproducible_from_its_seed(self):
         request = {"op": "pick", "seed": 3, "challengers": [{"id": "x", "a": 1, "b": 1}, {"id": "y", "a": 4, "b": 2}, {"id": "z", "a": 1, "b": 3}]}
@@ -171,19 +176,23 @@ class ArmsReplayedOnRealRunsOfThePrewrittenEdits(unittest.TestCase):
         self.assertEqual(states[0], states[1])  # stopping and restarting after every run changes nothing
 
     def test_learnabolic_decides_from_paired_wins_and_survives_restarts(self):
-        states = []
-        for reload_every_turn in (False, True):
-            arm = LearnabolicArm(LearnabolicArm.new_state("baseline", 1), self.propose)
-            while not arm.state["decisions"]:
-                arm = drive(arm, self.run_script_for_pairs, 2, reload_every_turn)
-            decision = arm.state["decisions"][0]
-            wins = [self.bpb[(decision["candidate"], seed)] < self.bpb[("baseline", seed)] for seed in (2001, 2002)]
-            self.assertGreaterEqual(decision["pairs"], 10)  # the SPRT cannot decide on fewer pairs
-            self.assertEqual(decision["kept"], all(wins))  # replayed pairs repeat, so only an edit that wins on both real seeds is promoted
-            self.assertEqual(len(arm.state["runs"]), 2 * arm.state["pairs"])
-            self.assertTrue(all(run["seed"] > 100_000 for run in arm.state["runs"]))
-            states.append(arm.state)
-        self.assertEqual(states[0], states[1])
+        # (arm, fewest pairs its SPRT needs for any decision): shipped 60% vs 50% -> 10 losses; faster 75% vs 50% -> 4 losses
+        for arm_class, fewest_pairs in ((LearnabolicArm, 10), (LearnabolicFasterArm, 4)):
+            states = []
+            for reload_every_turn in (False, True):
+                arm = arm_class(arm_class.new_state("baseline", 1), self.propose)
+                while not arm.state["decisions"]:
+                    arm = drive(arm, self.run_script_for_pairs, 2, reload_every_turn)
+                decision = arm.state["decisions"][0]
+                self.assertEqual(arm.state["arm"], arm_class.name)
+                self.assertGreaterEqual(decision["pairs"], fewest_pairs)
+                if arm_class is LearnabolicArm:
+                    wins = [self.bpb[(decision["candidate"], seed)] < self.bpb[("baseline", seed)] for seed in (2001, 2002)]
+                    self.assertEqual(decision["kept"], all(wins))  # replayed pairs repeat, so only an edit that wins on both real seeds is promoted
+                self.assertEqual(len(arm.state["runs"]), 2 * arm.state["pairs"])
+                self.assertTrue(all(run["seed"] > arm_class.first_pair_seed for run in arm.state["runs"]))
+                states.append(arm.state)
+            self.assertEqual(states[0], states[1])
 
 
 @NEEDS_LOGS

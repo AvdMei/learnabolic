@@ -1,8 +1,8 @@
-"""Loop driver: three keep rules (Karpathy, SkillOpt, Learnabolic) on Karpathy's autoresearch loop, 4 repeats, interleaved.
+"""Loop driver: keep rules (Karpathy, SkillOpt, Learnabolic, Learnabolic faster) on Karpathy's autoresearch loop, 4 repeats, interleaved.
 
-Each of the 12 (repeat, arm) combinations gets ONE training run in turn, so every arm sees the same machine conditions over time
+Each of the 16 (repeat, arm) combinations gets ONE training run in turn, so every arm sees the same machine conditions over time
 and all of them reach a checkpoint together. At each checkpoint (100 and 300 runs per arm) the champions are scored on held-out
-seeds. About 37.5 s per run: the first checkpoint takes about 14 hours, the second about 39 hours in total.
+seeds. About 37.5 s per run: the first checkpoint takes about 19 hours, the second about 53 hours in total.
 
 Run from your own terminal (the Claude sandbox cannot reach the GPU), on MAINS POWER, with ANTHROPIC_API_KEY set there:
 
@@ -13,7 +13,7 @@ Add --smoke for a 15-minute check of the plumbing, or --one-hour-test for a one-
 Pausing: unplug or close the lid whenever you like. On battery the loop waits; a run that was interrupted is thrown away and
 redone; back on mains it continues by itself. After Ctrl-C, a crash or a restart, the same command continues where it stopped:
 every finished run and every proposal is already on disk (exp/logs/keepRules/).
-What costs money: one Claude Haiku 5.5 call per new proposal, about $4 in total (see proposeEditToTrainingScriptWithClaudeHaiku.py).
+What costs money: one Claude Haiku 5.5 call per new proposal, about $5 in total (see proposeEditToTrainingScriptWithClaudeHaiku.py).
 """
 
 import argparse
