@@ -22,7 +22,7 @@ export const RUN_IS_FINISHED = true;
 export const EQUAL_DECISIONS: number | null = 12; // Learnabolic judged 12 edits, the fewest
 // WARNING: approximate. The cost counter restarted with each of the three starts of the run (about 1.4 + 1.1 + 5.07).
 export const DOLLARS_SPENT: number | null = 7.5;
-export const SUBMISSION_TOTAL: number | null = 235_183; // shortest valid program per puzzle over all arms; not yet uploaded to Kaggle
+export const SUBMISSION_TOTAL: number | null = 207_925; // shortest valid program per puzzle over all arms; not yet uploaded to Kaggle
 
 export const BASELINES = {
   kaggleSampleSubmission: 1_490_379,
@@ -38,19 +38,19 @@ export const ARMS: KeepRuleArm[] = [
     name: 'Karpathy',
     rule: 'One measurement on a fixed sample of 20 puzzles. Keep when lower than the champion’s stored value.',
     decisions: 76, decisionsOnHighEffortProposals: 21, sampleMeasurements: 77, kept: 17, keptAndReallyBetter: 13, keptButInvalid: 0,
-    finalSmallSearch: 237_555, afterEqualDecisionsSmallSearch: 538_404, finalLargerSearch: null, finalLargerSearchWithGuide: null,
+    finalSmallSearch: 237_555, afterEqualDecisionsSmallSearch: 538_404, finalLargerSearch: 219_464, finalLargerSearchWithGuide: 209_453,
   },
   {
     name: 'SkillOpt',
     rule: 'Mean over four fixed samples must beat the champion’s cached mean (SkillOpt’s own gate code).',
     decisions: 50, decisionsOnHighEffortProposals: 18, sampleMeasurements: 205, kept: 18, keptAndReallyBetter: 17, keptButInvalid: 0,
-    finalSmallSearch: 264_305, afterEqualDecisionsSmallSearch: 465_460, finalLargerSearch: null, finalLargerSearchWithGuide: null,
+    finalSmallSearch: 264_305, afterEqualDecisionsSmallSearch: 465_460, finalLargerSearch: 240_550, finalLargerSearchWithGuide: 216_736,
   },
   {
     name: 'Learnabolic',
     rule: 'Champion and challenger on the same fresh sample, pair after pair, until its sequential test decides.',
     decisions: 12, decisionsOnHighEffortProposals: 3, sampleMeasurements: 1341, kept: 10, keptAndReallyBetter: 10, keptButInvalid: 0,
-    finalSmallSearch: 265_204, afterEqualDecisionsSmallSearch: 265_204, finalLargerSearch: null, finalLargerSearchWithGuide: null,
+    finalSmallSearch: 265_204, afterEqualDecisionsSmallSearch: 265_204, finalLargerSearch: 246_228, finalLargerSearchWithGuide: 223_026,
   },
 ];
 
@@ -61,7 +61,7 @@ export const WHAT_WE_LEARNED: { title: string; text: string }[] = [
     text:
       'From 547,087 instructions the three rules ended at 237,555 (Karpathy), 264,305 (SkillOpt) and 265,204 (Learnabolic). ' +
       'The edits proposed by the model did far more than a larger search (462,058) or the self-trained guide (372,239). ' +
-      'The proposer mattered more than the keep rule.',
+      'The proposer mattered more than the keep rule. The guide still helps on top: with it the three final solvers reach 209,453, 216,736 and 223,026.',
   },
   {
     title: 'The simplest rule ended lowest, because it judged the most edits',
