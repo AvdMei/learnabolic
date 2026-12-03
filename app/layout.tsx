@@ -27,6 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <nav className="menubar" aria-label="Main">
           <Link href="/" className="brand">Learnabolic</Link>
           <Link href="/lab">Lab</Link>
+          <Link href="/results">Results</Link>
           <a href={GITHUB}>GitHub</a>
         </nav>
         {children}
