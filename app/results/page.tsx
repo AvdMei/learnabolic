@@ -1,7 +1,17 @@
 import type { Metadata } from 'next';
 import { ExactTotalBars } from '@/components/ExactTotalBars';
 import { Window } from '@/components/Section';
-import { ARMS, BASELINES, DOLLARS_SPENT, EQUAL_DECISIONS, RUN_IS_FINISHED, SUBMISSION_TOTAL, WHAT_WE_LEARNED } from '@/lib/keepRulesComparisonOnElfCalculator';
+import {
+  ARMS,
+  BASELINES,
+  CONTINUATION_HOURS,
+  DOLLARS_SPENT,
+  DOLLARS_SPENT_ALL_HOURS,
+  EQUAL_DECISIONS,
+  RUN_IS_FINISHED,
+  SUBMISSION_TOTAL,
+  WHAT_WE_LEARNED,
+} from '@/lib/keepRulesComparisonOnElfCalculator';
 
 export const metadata: Metadata = {
   title: 'Results · Learnabolic',
@@ -14,7 +24,7 @@ export default function ResultsPage() {
   return (
     <main className="results-page paper">
       <header className="lab-head">
-        <p className="kicker">Learnabolic · Results · 3 December 2026</p>
+        <p className="kicker">Learnabolic · Results · 3 to 5 December 2026</p>
         <h1 className="display">Three keep rules, one Kaggle solver</h1>
         <p className="results-lead">
           Test bed: the Kaggle competition “Santa 2026 – The Elf Calculator”. A solver writes arithmetic programs; the score is the total number
@@ -91,17 +101,59 @@ export default function ResultsPage() {
         </p>
       </Window>
 
+      {CONTINUATION_HOURS.map((hour) => (
+        <Window key={hour.title} title={hour.title}>
+          <p>{hour.setup}</p>
+          <div className="results-table-scroll">
+            <table className="results-table">
+              <thead>
+                <tr>
+                  <th scope="col">Keep rule</th>
+                  <th scope="col">Start</th>
+                  <th scope="col">End</th>
+                  <th scope="col">Edits judged</th>
+                  <th scope="col">Kept, all really better</th>
+                  <th scope="col">Discarded but really better</th>
+                  <th scope="col">Samples read</th>
+                  <th scope="col">End, larger search + guide</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hour.arms.map((arm) => (
+                  <tr key={arm.name}>
+                    <th scope="row">{arm.name}</th>
+                    <td>{shown(arm.startSmallSearch)}</td>
+                    <td>{shown(arm.finalSmallSearch)}</td>
+                    <td>{shown(arm.decisions)}</td>
+                    <td>
+                      {arm.keptAndReallyBetter === arm.kept ? shown(arm.kept) : `${shown(arm.kept)} (${shown(arm.keptAndReallyBetter)} really better)`}
+                    </td>
+                    <td>{shown(arm.discardedButReallyBetter)}</td>
+                    <td>{shown(arm.sampleMeasurements)}</td>
+                    <td>{shown(arm.finalLargerSearchWithGuide)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted">Spent on proposals in this hour: ${hour.dollars.toFixed(2)}.</p>
+        </Window>
+      ))}
+
       <Window title="on the leaderboard">
         <ExactTotalBars
           caption="The submission file takes the shortest valid program per puzzle from everything any arm produced."
           bars={[
             { label: 'Kaggle sample submission', value: BASELINES.kaggleSampleSubmission },
             { label: 'Our submission before this run', value: BASELINES.submissionBeforeThisRun, note: 'confirmed by Kaggle' },
-            { label: 'Our submission after this run', value: SUBMISSION_TOTAL },
+            { label: 'Our submission now', value: SUBMISSION_TOTAL },
             { label: 'Leader on 1 December', value: BASELINES.leaderOnFirstOfDecember },
           ]}
         />
-        <p className="muted">Spent on proposals: {DOLLARS_SPENT === null ? 'pending' : `about $${DOLLARS_SPENT.toFixed(2)}`}.</p>
+        <p className="muted">
+          Spent on proposals: {DOLLARS_SPENT === null ? 'pending' : `about $${DOLLARS_SPENT.toFixed(2)}`} in the first hour, about $
+          {DOLLARS_SPENT_ALL_HOURS.toFixed(2)} for all hours together.
+        </p>
       </Window>
 
       <Window title="what we learned">

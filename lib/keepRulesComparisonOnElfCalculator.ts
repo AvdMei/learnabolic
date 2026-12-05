@@ -22,7 +22,9 @@ export const RUN_IS_FINISHED = true;
 export const EQUAL_DECISIONS: number | null = 12; // Learnabolic judged 12 edits, the fewest
 // WARNING: approximate. The cost counter restarted with each of the three starts of the run (about 1.4 + 1.1 + 5.07).
 export const DOLLARS_SPENT: number | null = 7.5;
-export const SUBMISSION_TOTAL: number | null = 207_925; // shortest valid program per puzzle over all arms; not yet uploaded to Kaggle
+// All four starts together: 7.5 (first hour) + 1.68 (failed rerun, 4 Dec) + 3.48 (second hour) + 5.10 (third hour).
+export const DOLLARS_SPENT_ALL_HOURS = 17.76;
+export const SUBMISSION_TOTAL: number | null = 204_638; // shortest valid program per puzzle over all hours; not yet uploaded to Kaggle
 
 export const BASELINES = {
   kaggleSampleSubmission: 1_490_379,
@@ -89,11 +91,70 @@ export const WHAT_WE_LEARNED: { title: string; text: string }[] = [
       'An edit that is about as good as the champion can cost up to 200 paired samples. Both are costs of the loop around the test, not of the test itself.',
   },
   {
+    title: 'Given more time, Learnabolic caught up',
+    text:
+      'In a second hour, each rule from its own best solver, only Learnabolic improved: 265,204 to 245,921, four keeps, all real. ' +
+      'Karpathy and SkillOpt discarded 55 edits, and none of them was really better: their solvers had stopped yielding to the proposer. ' +
+      'Learnabolic’s solver was less refined, so this says as much about the solver as about the rule.',
+  },
+  {
+    title: 'With the same start and the same proposals, the rules ended close together',
+    text:
+      'In a third hour all three rules started from 245,921. Karpathy ended at 242,077, Learnabolic at 242,410, SkillOpt at 243,624: ' +
+      'within 0.6% of each other. No rule kept a false improvement. Each rule discarded 3 to 7 edits that were really better, ' +
+      'mostly by a few instructions. Learnabolic read 3,269 samples for 20 decisions, Karpathy 33 for 32.',
+  },
+  {
     title: 'Limits of this comparison',
     text:
       'One run per rule. The rules did not get the same number of proposals: ' +
       'a fault in our driver held SkillOpt and Learnabolic back in the first 11 minutes. ' +
       'The proposer went from medium to high effort during the run, at a different point for each rule. ' +
       'Whether statistical gating gives a better final result is not settled by this run.',
+  },
+];
+
+export type ContinuationArm = {
+  name: string;
+  startSmallSearch: number; // exact total of the solver it started this hour from
+  decisions: number;
+  sampleMeasurements: number;
+  kept: number;
+  keptAndReallyBetter: number;
+  discardedButReallyBetter: number; // edits it discarded that were in fact better on all 1,000 puzzles (often by a few instructions)
+  finalSmallSearch: number;
+  finalLargerSearchWithGuide: number | null; // null = not measured yet
+};
+
+export type ContinuationHour = { title: string; setup: string; dollars: number; arms: ContinuationArm[] };
+
+// IMPORTANT: each hour is one run. Hour 2 started each rule from its own best solver, so the rules saw DIFFERENT proposals;
+// hour 3 started all rules from the same solver, so they saw the same proposals until one of them kept an edit.
+export const CONTINUATION_HOURS: ContinuationHour[] = [
+  {
+    title: 'Hour 2 · 5 December · each rule from its own best solver',
+    setup: 'Each rule continued from the solver it ended the first hour with, so each got proposals for its own file.',
+    dollars: 3.48,
+    arms: [
+      { name: 'Karpathy', startSmallSearch: 237_555, decisions: 33, sampleMeasurements: 34, kept: 0, keptAndReallyBetter: 0, discardedButReallyBetter: 0,
+        finalSmallSearch: 237_555, finalLargerSearchWithGuide: 209_453 },
+      { name: 'SkillOpt', startSmallSearch: 264_305, decisions: 22, sampleMeasurements: 93, kept: 0, keptAndReallyBetter: 0, discardedButReallyBetter: 0,
+        finalSmallSearch: 264_305, finalLargerSearchWithGuide: 216_736 },
+      { name: 'Learnabolic', startSmallSearch: 265_204, decisions: 7, sampleMeasurements: 1_053, kept: 4, keptAndReallyBetter: 4, discardedButReallyBetter: 1,
+        finalSmallSearch: 245_921, finalLargerSearchWithGuide: 215_149 },
+    ],
+  },
+  {
+    title: 'Hour 3 · 5 December · all rules from the same solver',
+    setup: 'All three rules started from Learnabolic’s solver of hour 2 (245,921), so they judged the same proposals until one of them kept an edit.',
+    dollars: 5.1,
+    arms: [
+      { name: 'Karpathy', startSmallSearch: 245_921, decisions: 32, sampleMeasurements: 33, kept: 5, keptAndReallyBetter: 5, discardedButReallyBetter: 6,
+        finalSmallSearch: 242_077, finalLargerSearchWithGuide: 211_645 },
+      { name: 'SkillOpt', startSmallSearch: 245_921, decisions: 32, sampleMeasurements: 133, kept: 5, keptAndReallyBetter: 5, discardedButReallyBetter: 7,
+        finalSmallSearch: 243_624, finalLargerSearchWithGuide: 213_355 },
+      { name: 'Learnabolic', startSmallSearch: 245_921, decisions: 20, sampleMeasurements: 3_269, kept: 4, keptAndReallyBetter: 4, discardedButReallyBetter: 3,
+        finalSmallSearch: 242_410, finalLargerSearchWithGuide: 212_048 },
+    ],
   },
 ];
